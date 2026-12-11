@@ -1,0 +1,17 @@
+{
+  "curvature_jumps": 0,
+  "failure_reason": "",
+  "forward_path_length": 3.1595402238058563,
+  "original_gear_changes": 1,
+  "pair_id": "20261212_012848_646_scene_001_task_2",
+  "path_length": 3.978535777145368,
+  "planner": "BRS",
+  "processed_gear_changes": 1,
+  "reverse_path_length": 0.8189955533395119,
+  "search_planning_time": 0.086154672,
+  "short_segments_retained": 0,
+  "success": true,
+  "task_id": 2,
+  "time_parameterization_time": 1.6986e-05,
+  "trajectory_total_time": 21.233299662660837
+}

@@ -29,7 +29,8 @@ void FootprintVisualizer::Update(
   center_x /= static_cast<double>(interval.corners.size());
   center_y /= static_cast<double>(interval.corners.size());
 
-  Color outline = interval.gear ? palette::Forward() : palette::Reverse();
+  Color outline = interval.gear ? palette::PlannerForward(planner_)
+                                : palette::PlannerReverse(planner_);
   Color fill = palette::WithAlpha(outline, palette::kFootprintFillAlpha);
   VisualizationPlot::PlotFilledPolygon(
       x, y, fill, 0, namespace_prefix_ + "_footprint_fill", 0.022);

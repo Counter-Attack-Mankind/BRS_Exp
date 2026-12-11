@@ -28,7 +28,7 @@ class TrajectoryPlayer {
 
   bool Start(ros::NodeHandle& node, const optimizer::Trajectory& trajectory,
              double playback_speed, double playback_frequency_hz,
-             StateCallback callback,
+             const ros::Time& shared_start_time, StateCallback callback,
              std::string* error);
   void Stop();
   bool active() const { return active_; }
@@ -46,7 +46,6 @@ class TrajectoryPlayer {
   double playback_speed_ = 1.0;
   double playback_frequency_hz_ = 100.0;
   double trajectory_time_ = 0.0;
-  double pause_elapsed_ = 0.0;
   bool paused_at_end_ = false;
   bool active_ = false;
 };

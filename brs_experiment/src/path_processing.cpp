@@ -63,14 +63,23 @@ bool ProcessPlannerPath(const nlohmann::json& response, double motion_epsilon,
     ProcessedPath result;
     std::vector<Piece> pieces;
     double accumulated = 0.0;
+    int previous_raw_direction = 0;
     int previous_nonzero_direction = 0;
+    constexpr double kNumericalZeroLength = 1e-12;
     for (const auto& raw : raw_pieces) {
       const double length = raw.at("length");
       const int direction = raw.at("direction");
       if (direction != 1 && direction != -1)
         throw std::runtime_error("piece direction is not +1 or -1");
       if (length < -1e-12) throw std::runtime_error("piece has negative length");
-      if (length <= motion_epsilon) {
+      if (previous_raw_direction != 0 && direction != previous_raw_direction)
+        ++result.original_gear_changes;
+      previous_raw_direction = direction;
+      // motion_epsilon is deliberately not used here. A positive primitive,
+      // especially a reverse primitive, is real geometry and must remain in
+      // both arc length and direction segmentation. Only machine-zero pieces
+      // may be removed as numerical planner artefacts.
+      if (length <= kNumericalZeroLength) {
         PathEvent e;
         e.s = accumulated; e.before = previous_nonzero_direction; e.after = direction;
         e.type = "pseudo_zero_length_piece"; e.retained = false;
@@ -80,11 +89,12 @@ bool ProcessPlannerPath(const nlohmann::json& response, double motion_epsilon,
         e.kappa_before = raw.value("kappa_start", 0.0);
         e.kappa_after = raw.value("kappa_end", 0.0);
         result.events.push_back(e);
-        accumulated += std::max(0.0, length);
         continue;
       }
       pieces.push_back({accumulated, accumulated + length,
                         raw.at("kappa_start"), raw.at("kappa_end"), direction});
+      if (direction > 0) result.forward_length += length;
+      else result.reverse_length += length;
       accumulated += length;
       previous_nonzero_direction = direction;
     }
@@ -94,7 +104,7 @@ bool ProcessPlannerPath(const nlohmann::json& response, double motion_epsilon,
     std::vector<Segment> segments;
     for (const auto& p : pieces) {
       if (!segments.empty() && segments.back().direction == p.direction &&
-          std::abs(segments.back().s1 - p.s0) <= motion_epsilon) {
+          std::abs(segments.back().s1 - p.s0) <= 1e-10) {
         segments.back().s1 = p.s1;
       } else {
         segments.push_back({p.s0, p.s1, p.direction});

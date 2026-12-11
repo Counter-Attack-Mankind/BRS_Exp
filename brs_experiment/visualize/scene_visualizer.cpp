@@ -117,9 +117,11 @@ void SceneVisualizer::ClearPlanningStage() const {
 }
 
 void SceneVisualizer::QueueOptimizedTrajectory(
-    const optimizer::Trajectory& trajectory, bool clear_existing) const {
+    const optimizer::Trajectory& trajectory, const std::string& planner,
+    const std::string& marker_prefix, bool clear_existing) const {
+  const std::string marker_namespace = marker_prefix + "_path";
   if (clear_existing) {
-    VisualizationPlot::ClearMarkers("optimized_trajectory", 0, 1023);
+    VisualizationPlot::ClearMarkers(marker_namespace, 0, 1023);
   }
   if (trajectory.nodes.empty() || trajectory.intervals.empty()) return;
   std::vector<double> x{trajectory.nodes.front().x};
@@ -134,8 +136,9 @@ void SceneVisualizer::QueueOptimizedTrajectory(
                      trajectory.intervals[i + 1].gear != forward;
     if (!end) continue;
     VisualizationPlot::Plot(x, y, 0.03,
-                            forward ? palette::Forward() : palette::Reverse(),
-                            marker_id++, "optimized_trajectory");
+                            forward ? palette::PlannerForward(planner)
+                                    : palette::PlannerReverse(planner),
+                            marker_id++, marker_namespace);
     if (i + 1 < trajectory.intervals.size()) {
       x = {trajectory.nodes[i + 1].x};
       y = {trajectory.nodes[i + 1].y};
@@ -145,7 +148,8 @@ void SceneVisualizer::QueueOptimizedTrajectory(
 }
 
 void SceneVisualizer::QueueOptimizedConfigurationPoints(
-    const optimizer::Trajectory& trajectory) const {
+    const optimizer::Trajectory& trajectory, const std::string& planner,
+    const std::string& marker_prefix) const {
   std::vector<double> x;
   std::vector<double> y;
   x.reserve(trajectory.nodes.size());
@@ -155,28 +159,31 @@ void SceneVisualizer::QueueOptimizedConfigurationPoints(
     y.push_back(node.y);
   }
   VisualizationPlot::PlotSpheres(
-      x, y, palette::Error(), 0.012, 0,
-      "trajectory_optimized_configurations", 0.05);
+      x, y, palette::PlannerForward(planner), 0.012, 0,
+      marker_prefix + "_configurations", 0.05);
 }
 
-void SceneVisualizer::QueuePlaybackVehicle(const PlaybackState& state) const {
+void SceneVisualizer::QueuePlaybackVehicle(
+    const PlaybackState& state, const std::string& planner,
+    const std::string& marker_prefix) const {
   const auto& pose = state.pose;
   const auto box = vehicle_.GenerateBox(
       common::math::Pose(pose.x, pose.y, pose.theta));
-  const Color color = state.gear ? palette::Forward() : palette::Reverse();
+  const Color color = state.gear ? palette::PlannerForward(planner)
+                                 : palette::PlannerReverse(planner);
   VisualizationPlot::PlotPolygon(
       common::math::Polygon2d(box), 0.018, color, 0,
-      "trajectory_vehicle_body");
+      marker_prefix + "_vehicle_body");
   VisualizationPlot::PlotPoints(
       {pose.x}, {pose.y}, color, 0.045, 0,
-      "trajectory_vehicle_rear_axle", 0.055);
+      marker_prefix + "_vehicle_rear_axle", 0.055);
   const double arrow_length =
       vehicle_.wheel_base + vehicle_.front_hang + 0.04;
   VisualizationPlot::PlotArrow(
       pose.x, pose.y,
       pose.x + arrow_length * std::cos(pose.theta),
       pose.y + arrow_length * std::sin(pose.theta), color, 0,
-      "trajectory_vehicle_heading", 0.012, 0.032, 0.04, 0.06);
+      marker_prefix + "_vehicle_heading", 0.012, 0.032, 0.04, 0.06);
 
   std::ostringstream status;
   status << std::fixed << std::setprecision(3)
@@ -189,13 +196,15 @@ void SceneVisualizer::QueuePlaybackVehicle(const PlaybackState& state) const {
   if (state.paused_at_end) status << "  END PAUSE";
   VisualizationPlot::PlotText(
       pose.x, box.max_y() + 0.18, status.str(), 0.065, color, 0,
-      "trajectory_playback_status");
+      marker_prefix + "_playback_status");
 }
 
 void SceneVisualizer::ClearPlanningResults() const {
   VisualizationPlot::ClearMarkers("hybrid_astar_path", 0, 1023);
   ClearHybridSearch();
   ClearTrajectoryPlayback();
+  ClearTrajectoryPlayback("brs");
+  ClearTrajectoryPlayback("ha");
 }
 
 void SceneVisualizer::ClearHybridSearch() const {
@@ -205,13 +214,14 @@ void SceneVisualizer::ClearHybridSearch() const {
   VisualizationPlot::ClearMarkers("hybrid_search_status", 0, 0);
 }
 
-void SceneVisualizer::ClearTrajectoryPlayback() const {
-  VisualizationPlot::ClearMarkers("optimized_trajectory", 0, 1023);
-  VisualizationPlot::ClearMarkers("trajectory_optimized_configurations", 0, 0);
-  VisualizationPlot::ClearMarkers("trajectory_vehicle_body", 0, 0);
-  VisualizationPlot::ClearMarkers("trajectory_vehicle_rear_axle", 0, 0);
-  VisualizationPlot::ClearMarkers("trajectory_vehicle_heading", 0, 0);
-  VisualizationPlot::ClearMarkers("trajectory_playback_status", 0, 0);
+void SceneVisualizer::ClearTrajectoryPlayback(
+    const std::string& marker_prefix) const {
+  VisualizationPlot::ClearMarkers(marker_prefix + "_path", 0, 1023);
+  VisualizationPlot::ClearMarkers(marker_prefix + "_configurations", 0, 0);
+  VisualizationPlot::ClearMarkers(marker_prefix + "_vehicle_body", 0, 0);
+  VisualizationPlot::ClearMarkers(marker_prefix + "_vehicle_rear_axle", 0, 0);
+  VisualizationPlot::ClearMarkers(marker_prefix + "_vehicle_heading", 0, 0);
+  VisualizationPlot::ClearMarkers(marker_prefix + "_playback_status", 0, 0);
 }
 
 void SceneVisualizer::Trigger() const { VisualizationPlot::Trigger(); }

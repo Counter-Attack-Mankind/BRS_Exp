@@ -1,0 +1,17 @@
+{
+  "curvature_jumps": 4,
+  "failure_reason": "",
+  "forward_path_length": 3.039381070482438,
+  "original_gear_changes": 1,
+  "pair_id": "20261212_012545_293_scene_0",
+  "path_length": 3.8133685130543746,
+  "planner": "HA",
+  "processed_gear_changes": 1,
+  "reverse_path_length": 0.7739874425719362,
+  "search_planning_time": 0.005694104,
+  "short_segments_retained": 0,
+  "success": true,
+  "task_id": 0,
+  "time_parameterization_time": 1.5315e-05,
+  "trajectory_total_time": 20.527730975221942
+}

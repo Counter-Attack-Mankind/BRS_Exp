@@ -232,17 +232,6 @@ class KeyboardSceneEditor:
             with self._print_lock:
                 print("\n{}: {}".format(prefix, response.message), flush=True)
 
-    def _toggle_planner(self):
-        response = self._call(SetObjectPoseRequest.TOGGLE_PLANNER,
-                              self._selected_id)
-        if response is None:
-            return
-        prefix = "OK" if response.success else "Rejected"
-        with self._print_lock:
-            print("\n{}: {} (Planner: {})".format(
-                prefix, response.message, response.planner), flush=True)
-        self._print_current()
-
     def _print_scene(self):
         with self._print_lock:
             print("\nCurrent scene:")
@@ -264,7 +253,7 @@ class KeyboardSceneEditor:
     def _print_help(self):
         with self._print_lock:
             print("\nW/S: +Y/-Y  A/D: -X/+X  R/F: CCW/CW")
-            print("1-{}: select obstacle  V: Vehicle 1  P: switch BRS/HA".format(
+            print("1-{}: select obstacle  V: Vehicle 1".format(
                 len(self._obstacle_ids)))
             print("Enter: finish placement/start 3 s lock  Q: quit editor")
             print("Obstacle keys: " + "  ".join(
@@ -309,8 +298,6 @@ class KeyboardSceneEditor:
                             self._select_object(self._obstacle_ids[index])
                     elif key == "V":
                         self._select_object(self._vehicle_id)
-                    elif key == "P":
-                        self._toggle_planner()
                     elif key in ("W", "A", "S", "D", "R", "F"):
                         self._move(key)
         except RuntimeError as exception:

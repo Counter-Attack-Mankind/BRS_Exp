@@ -42,10 +42,10 @@ class SimulationNode {
   bool Initialize() {
     if (!scenario_.Load(private_node_) || !LoadVehicle()) return false;
     private_node_.param("vehicle/id", vehicle_id_, std::string("vehicle_1"));
-    private_node_.param("planner", planner_, std::string("BRS"));
+    private_node_.param("planner", planner_, std::string("BOTH"));
     std::transform(planner_.begin(), planner_.end(), planner_.begin(), ::toupper);
-    if (planner_ != "BRS" && planner_ != "HA") {
-      ROS_ERROR("Parameter planner must be BRS or HA");
+    if (planner_ != "BRS" && planner_ != "HA" && planner_ != "BOTH") {
+      ROS_ERROR("Parameter planner must be BOTH, BRS or HA");
       return false;
     }
     if (!private_node_.getParam("vehicle/x", vehicle_pose_.x) ||
@@ -188,26 +188,10 @@ class SimulationNode {
                           response);
     }
     if (request.action == request.TOGGLE_PLANNER) {
-      if (planning_active_) {
-        return FillResponse(false, "Cannot switch planner while planning",
-                            request.object_id, response);
-      }
-      planner_ = planner_ == "BRS" ? "HA" : "BRS";
-      editing_active_ = true;
-      start_locked_ = false;
-      SetInteractionEnabled();
-      ClearTaskMarkers();
-      visualizer_.QueuePlanningStage(scenario_.bounds(), "Scene editing");
-      visualizer_.Trigger();
-      ++scene_revision_;
-      PublishSceneState();
-      ROS_INFO("Planner switched to %s; press Enter to lock and plan",
-               planner_.c_str());
-      // A planner command is not tied to the currently selected scene object.
-      // Return the vehicle pose so callers cannot receive a spurious
-      // "Unknown object" after the planner state has already changed.
-      return FillResponse(true, "Planner switched", vehicle_id_,
-                          response);
+      return FillResponse(false,
+                          "Runtime planner switching is disabled; use the "
+                          "simulation.launch planner argument",
+                          vehicle_id_, response);
     }
     if (request.action == request.FINISH_EDITING) {
       if (planning_active_) {

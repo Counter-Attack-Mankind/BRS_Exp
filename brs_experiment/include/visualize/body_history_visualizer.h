@@ -14,7 +14,8 @@ class BodyHistoryVisualizer {
  public:
   bool Initialize(const VehicleParameter& vehicle, double spacing,
                   std::string* error,
-                  std::string marker_namespace = "trajectory_body_history");
+                  std::string marker_namespace = "trajectory_body_history",
+                  std::string planner = "BRS");
   void Reset(const optimizer::TrajectoryNode& pose, bool forward);
   void Update(const optimizer::TrajectoryNode& pose, bool forward);
   void QueueMarkers();
@@ -35,6 +36,7 @@ class BodyHistoryVisualizer {
   std::vector<optimizer::TrajectoryNode> forward_poses_;
   std::vector<optimizer::TrajectoryNode> reverse_poses_;
   std::string marker_namespace_;
+  std::string planner_ = "BRS";
 };
 
 }  // namespace visualization

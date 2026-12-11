@@ -1,5 +1,5 @@
 <launch>
-  <arg name="planner" default="BRS"/>
+  <arg name="planner" default="BOTH"/>
   <arg name="tasks_root" default="$(find brs_experiment)/scenes/tasks"/>
   <arg name="results_root" default="$(find brs_experiment)/results"/>
   <!-- required=true makes roslaunch terminate after this finite batch node exits. -->

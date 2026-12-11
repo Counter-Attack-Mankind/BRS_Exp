@@ -12,12 +12,13 @@
 
 namespace brs_experiment {
 PlannerOverlayDisplay::~PlannerOverlayDisplay() {
-  subscriber_.shutdown();
   if (!overlay_) return;
   Ogre::OverlayManager& manager = Ogre::OverlayManager::getSingleton();
   overlay_->hide();
-  if (panel_ && text_) panel_->removeChild(text_->getName());
-  if (text_) manager.destroyOverlayElement(text_);
+  if (panel_ && brs_text_) panel_->removeChild(brs_text_->getName());
+  if (panel_ && ha_text_) panel_->removeChild(ha_text_->getName());
+  if (brs_text_) manager.destroyOverlayElement(brs_text_);
+  if (ha_text_) manager.destroyOverlayElement(ha_text_);
   if (panel_) manager.destroyOverlayElement(panel_);
   manager.destroy(overlay_);
 }
@@ -32,32 +33,36 @@ void PlannerOverlayDisplay::onInitialize() {
       manager.createOverlayElement("Panel", prefix_ + "Panel"));
   panel_->setMetricsMode(Ogre::GMM_PIXELS);
   panel_->setPosition(12.0, 12.0);
-  panel_->setDimensions(260.0, 42.0);
-  text_ = static_cast<Ogre::TextAreaOverlayElement*>(
-      manager.createOverlayElement("TextArea", prefix_ + "Text"));
-  text_->setMetricsMode(Ogre::GMM_PIXELS);
-  text_->setPosition(0.0, 0.0);
-  text_->setDimensions(260.0, 42.0);
-  text_->setParameter("font_name", "Liberation Sans");
-  text_->setParameter("char_height", "24");
-  text_->setColour(Ogre::ColourValue::White);
-  text_->setCaption("Planner: BRS");
-  panel_->addChild(text_);
+  panel_->setDimensions(180.0, 60.0);
+  auto make_text = [&](const std::string& name, double y,
+                       const Ogre::ColourValue& color,
+                       const std::string& caption) {
+    auto* text = static_cast<Ogre::TextAreaOverlayElement*>(
+        manager.createOverlayElement("TextArea", prefix_ + name));
+    text->setMetricsMode(Ogre::GMM_PIXELS);
+    text->setPosition(0.0, y);
+    text->setDimensions(180.0, 28.0);
+    text->setParameter("font_name", "Liberation Sans");
+    text->setParameter("char_height", "22");
+    text->setColour(color);
+    text->setCaption(caption);
+    panel_->addChild(text);
+    return text;
+  };
+  brs_text_ = make_text("BRS", 0.0,
+      Ogre::ColourValue(0x17 / 255.0f, 0x64 / 255.0f, 0xa0 / 255.0f),
+      "BRS");
+  ha_text_ = make_text("HA", 27.0,
+      Ogre::ColourValue(0xb5 / 255.0f, 0x3b / 255.0f, 0x39 / 255.0f),
+      "HA");
   overlay_->add2D(panel_);
 }
 
 void PlannerOverlayDisplay::onEnable() {
-  subscriber_ = update_nh_.subscribe("/simulation/planner", 1,
-                                     &PlannerOverlayDisplay::Callback, this);
   if (overlay_) overlay_->show();
 }
 void PlannerOverlayDisplay::onDisable() {
-  subscriber_.shutdown();
   if (overlay_) overlay_->hide();
-}
-void PlannerOverlayDisplay::Callback(const std_msgs::String::ConstPtr& message) {
-  if (text_) text_->setCaption("Planner: " + message->data);
-  if (context_) context_->queueRender();
 }
 }  // namespace brs_experiment
 

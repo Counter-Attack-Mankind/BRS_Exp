@@ -17,7 +17,8 @@ class SweptAreaVisualizer {
  public:
   bool Initialize(const VehicleParameter& vehicle, double resolution,
                   std::string* error,
-                  std::string marker_namespace = "trajectory_swept_area");
+                  std::string marker_namespace = "trajectory_swept_area",
+                  std::string planner = "BRS");
   void Update(const optimizer::TrajectoryNode& pose, bool forward = true);
   void UpdateAlongTrajectory(const optimizer::Trajectory& trajectory,
                              std::size_t previous_interval,
@@ -59,6 +60,7 @@ class SweptAreaVisualizer {
   DirectionLayer reverse_layer_;
   std::size_t raster_sample_count_ = 0;
   std::string marker_namespace_ = "trajectory_swept_area";
+  std::string planner_ = "BRS";
 };
 
 }  // namespace visualization

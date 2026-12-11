@@ -26,6 +26,7 @@ bool TrajectoryPlayer::Start(ros::NodeHandle& node,
                              const optimizer::Trajectory& trajectory,
                              double playback_speed,
                              double playback_frequency_hz,
+                             const ros::Time& shared_start_time,
                              StateCallback callback,
                              std::string* error) {
   Stop();
@@ -48,9 +49,8 @@ bool TrajectoryPlayer::Start(ros::NodeHandle& node,
   playback_frequency_hz_ = playback_frequency_hz;
   callback_ = std::move(callback);
   trajectory_time_ = 0.0;
-  pause_elapsed_ = 0.0;
   paused_at_end_ = false;
-  last_tick_ = ros::Time();
+  last_tick_ = shared_start_time;
   active_ = true;
   timer_ = node.createTimer(ros::Duration(1.0 / playback_frequency_hz_),
                             &TrajectoryPlayer::OnTimer, this);
@@ -148,7 +148,7 @@ PlaybackState TrajectoryPlayer::Sample(bool new_cycle) const {
 
 void TrajectoryPlayer::OnTimer(const ros::TimerEvent& event) {
   if (!active_ || !callback_) return;
-  bool new_cycle = false;
+  const bool new_cycle = false;
   if (last_tick_.isZero()) {
     last_tick_ = event.current_real;
   } else {
@@ -156,19 +156,14 @@ void TrajectoryPlayer::OnTimer(const ros::TimerEvent& event) {
         0.0, (event.current_real - last_tick_).toSec());
     last_tick_ = event.current_real;
     if (paused_at_end_) {
-      pause_elapsed_ += wall_dt;
-      if (pause_elapsed_ >= 3.0) {
-        trajectory_time_ = 0.0;
-        pause_elapsed_ = 0.0;
-        paused_at_end_ = false;
-        new_cycle = true;
-      }
+      // Keep the shorter trajectory parked at its goal while another
+      // algorithm is still playing from the same wall-clock origin.
+      trajectory_time_ = cumulative_time_.back();
     } else {
       trajectory_time_ += wall_dt * playback_speed_;
       if (trajectory_time_ >= cumulative_time_.back()) {
         trajectory_time_ = cumulative_time_.back();
         paused_at_end_ = true;
-        pause_elapsed_ = 0.0;
       }
     }
   }

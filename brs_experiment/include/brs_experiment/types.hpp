@@ -44,6 +44,9 @@ struct ProcessedPath {
   // Sampling density and curvature events never create segment boundaries.
   std::vector<MotionSegment> motion_segments;
   double length = 0.0;
+  double forward_length = 0.0;
+  double reverse_length = 0.0;
+  int original_gear_changes = 0;
   int gear_changes = 0;
   int curvature_jumps = 0;
   int short_segments = 0;

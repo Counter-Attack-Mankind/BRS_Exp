@@ -8,7 +8,8 @@ bool TrajectoryPlaybackVisualizer::Initialize(
     ros::NodeHandle& node, SceneVisualizer* scene_visualizer,
     const VehicleParameter& vehicle, double playback_speed,
     double playback_frequency_hz, double swept_area_resolution,
-    double body_history_spacing, std::string* error) {
+    double body_history_spacing, const std::string& planner,
+    const std::string& marker_prefix, std::string* error) {
   if (!scene_visualizer) {
     if (error) *error = "Scene visualizer is null";
     return false;
@@ -23,23 +24,29 @@ bool TrajectoryPlaybackVisualizer::Initialize(
     return false;
   }
   if (!swept_area_visualizer_.Initialize(
-          vehicle, swept_area_resolution, error)) {
+          vehicle, swept_area_resolution, error,
+          marker_prefix + "_swept_area", planner)) {
     return false;
   }
   if (!body_history_visualizer_.Initialize(
-          vehicle, body_history_spacing, error)) return false;
+          vehicle, body_history_spacing, error,
+          marker_prefix + "_body_history", planner)) return false;
   node_ = &node;
   scene_visualizer_ = scene_visualizer;
   vehicle_ = vehicle;
   playback_speed_ = playback_speed;
   playback_frequency_hz_ = playback_frequency_hz;
   swept_area_resolution_ = swept_area_resolution;
+  planner_ = planner;
+  marker_prefix_ = marker_prefix;
+  footprint_visualizer_ = FootprintVisualizer(marker_prefix, planner);
   initialized_ = true;
   return true;
 }
 
 bool TrajectoryPlaybackVisualizer::Start(
-    const optimizer::Trajectory& trajectory, std::string* error) {
+    const optimizer::Trajectory& trajectory,
+    const ros::Time& shared_start_time, std::string* error) {
   if (!initialized_) {
     if (error) *error = "Trajectory playback visualizer is not initialized";
     return false;
@@ -50,13 +57,16 @@ bool TrajectoryPlaybackVisualizer::Start(
   has_previous_state_ = false;
   if (!player_.Start(
           *node_, trajectory_, playback_speed_, playback_frequency_hz_,
+          shared_start_time,
           [this](const PlaybackState& state) { OnPlaybackState(state); },
           error)) {
     trajectory_ = optimizer::Trajectory();
     return false;
   }
-  scene_visualizer_->QueueOptimizedTrajectory(trajectory_);
-  scene_visualizer_->QueueOptimizedConfigurationPoints(trajectory_);
+  scene_visualizer_->QueueOptimizedTrajectory(
+      trajectory_, planner_, marker_prefix_);
+  scene_visualizer_->QueueOptimizedConfigurationPoints(
+      trajectory_, planner_, marker_prefix_);
   scene_visualizer_->Trigger();
   ROS_INFO("Trajectory playback started at %.3fx and %.1f Hz, swept "
            "resolution %.4f m", playback_speed_, playback_frequency_hz_,
@@ -70,7 +80,7 @@ void TrajectoryPlaybackVisualizer::StopAndClear() {
   body_history_visualizer_.Clear();
   swept_area_visualizer_.Clear();
   if (scene_visualizer_) {
-    scene_visualizer_->ClearTrajectoryPlayback();
+    scene_visualizer_->ClearTrajectoryPlayback(marker_prefix_);
     scene_visualizer_->Trigger();
   }
   trajectory_ = optimizer::Trajectory();
@@ -118,7 +128,7 @@ void TrajectoryPlaybackVisualizer::OnPlaybackState(
   footprint_visualizer_.Update(
       trajectory_.intervals[state.interval_index], state.interval_index,
       state.new_cycle);
-  scene_visualizer_->QueuePlaybackVehicle(state);
+  scene_visualizer_->QueuePlaybackVehicle(state, planner_, marker_prefix_);
   swept_area_visualizer_.QueueDirtyMarkers();
   body_history_visualizer_.QueueMarkers();
   scene_visualizer_->Trigger();

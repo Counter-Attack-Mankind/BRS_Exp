@@ -23,8 +23,10 @@ class TrajectoryPlaybackVisualizer {
                   const VehicleParameter& vehicle, double playback_speed,
                   double playback_frequency_hz,
                   double swept_area_resolution, double body_history_spacing,
-                  std::string* error);
-  bool Start(const optimizer::Trajectory& trajectory, std::string* error);
+                  const std::string& planner,
+                  const std::string& marker_prefix, std::string* error);
+  bool Start(const optimizer::Trajectory& trajectory,
+             const ros::Time& shared_start_time, std::string* error);
   void StopAndClear();
   bool active() const { return player_.active(); }
 
@@ -47,6 +49,8 @@ class TrajectoryPlaybackVisualizer {
   PlaybackState previous_state_;
   bool has_previous_state_ = false;
   bool initialized_ = false;
+  std::string planner_ = "BRS";
+  std::string marker_prefix_ = "trajectory";
 };
 
 }  // namespace visualization

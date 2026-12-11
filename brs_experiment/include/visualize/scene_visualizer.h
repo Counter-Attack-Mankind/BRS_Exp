@@ -37,14 +37,21 @@ class SceneVisualizer {
                           const std::string& text) const;
   void ClearPlanningStage() const;
   void QueueOptimizedTrajectory(const optimizer::Trajectory& trajectory,
+                                const std::string& planner = "BRS",
+                                const std::string& marker_prefix = "trajectory",
                                 bool clear_existing = true) const;
   void QueueOptimizedConfigurationPoints(
-      const optimizer::Trajectory& trajectory) const;
-  void QueuePlaybackVehicle(const PlaybackState& state) const;
+      const optimizer::Trajectory& trajectory,
+      const std::string& planner = "BRS",
+      const std::string& marker_prefix = "trajectory") const;
+  void QueuePlaybackVehicle(const PlaybackState& state,
+                            const std::string& planner = "BRS",
+                            const std::string& marker_prefix = "trajectory") const;
 
   void ClearPlanningResults() const;
   void ClearHybridSearch() const;
-  void ClearTrajectoryPlayback() const;
+  void ClearTrajectoryPlayback(
+      const std::string& marker_prefix = "trajectory") const;
   void Trigger() const;
 
  private:

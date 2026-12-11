@@ -1,5 +1,5 @@
 <launch>
-  <arg name="planner" default="BRS"/>
+  <arg name="planner" default="BOTH"/>
   <arg name="launch_rviz" default="true"/>
   <arg name="results_root" default="$(find brs_experiment)/results"/>
   <arg name="playback_speed" default="1.0"/>

@@ -15,13 +15,15 @@ namespace visualization {
 bool SweptAreaVisualizer::Initialize(const VehicleParameter& vehicle,
                                      double resolution,
                                      std::string* error,
-                                     std::string marker_namespace) {
+                                     std::string marker_namespace,
+                                     std::string planner) {
   if (!std::isfinite(resolution) || resolution <= 0.0) {
     if (error) *error = "Swept-area resolution must be finite and positive";
     return false;
   }
   vehicle_ = vehicle;
   marker_namespace_ = std::move(marker_namespace);
+  planner_ = std::move(planner);
   resolution_ = resolution;
   const double front = vehicle_.wheel_base + vehicle_.front_hang;
   vehicle_radius_ = std::hypot(std::max(front, vehicle_.rear_hang),
@@ -158,7 +160,8 @@ void SweptAreaVisualizer::QueueDirtyMarkers() {
     if (layer->first_dirty_chunk ==
         std::numeric_limits<std::size_t>::max()) return;
     const Color fill = palette::WithAlpha(
-        forward ? palette::Forward() : palette::Reverse(),
+        forward ? palette::PlannerForward(planner_)
+                : palette::PlannerReverse(planner_),
         palette::kSweptFillAlpha);
     for (std::size_t index = layer->first_dirty_chunk;
          index < layer->marker_chunks.size(); ++index) {

@@ -11,7 +11,8 @@ namespace visualization {
 
 bool BodyHistoryVisualizer::Initialize(const VehicleParameter& vehicle,
                                        double spacing, std::string* error,
-                                       std::string marker_namespace) {
+                                       std::string marker_namespace,
+                                       std::string planner) {
   if (!std::isfinite(spacing) || spacing <= 0.0) {
     if (error) *error = "Body-history spacing must be finite and positive";
     return false;
@@ -19,6 +20,7 @@ bool BodyHistoryVisualizer::Initialize(const VehicleParameter& vehicle,
   vehicle_ = vehicle;
   spacing_ = spacing;
   marker_namespace_ = std::move(marker_namespace);
+  planner_ = std::move(planner);
   const double front = vehicle_.wheel_base + vehicle_.front_hang;
   body_radius_ = std::hypot(std::max(front, vehicle_.rear_hang),
                             0.5 * vehicle_.width);
@@ -85,7 +87,8 @@ void BodyHistoryVisualizer::QueueMarkers() {
         x, y, theta, vehicle_.wheel_base + vehicle_.front_hang +
                          vehicle_.rear_hang,
         vehicle_.width, vehicle_.rear_hang,
-        palette::WithAlpha(forward ? palette::Forward() : palette::Reverse(),
+        palette::WithAlpha(forward ? palette::PlannerForward(planner_)
+                                   : palette::PlannerReverse(planner_),
                            palette::kHistoryOutlineAlpha),
         palette::kHistoryLineWidth, id, marker_namespace_);
   };
