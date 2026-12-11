@@ -1,0 +1,12 @@
+{
+  "curvature_jumps": 4,
+  "failure_reason": "",
+  "gear_changes": 1,
+  "path_length": 3.8133685130543746,
+  "planner": "HA",
+  "search_planning_time": 0.005520308,
+  "success": true,
+  "task_id": 0,
+  "time_parameterization_time": 1.3626e-05,
+  "trajectory_total_time": 20.527730975221942
+}

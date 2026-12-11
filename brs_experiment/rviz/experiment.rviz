@@ -1,45 +1,73 @@
 Panels:
   - Class: rviz/Displays
-  - Class: rviz/Views
+    Name: Displays
+  - Class: rviz/Tool Properties
+    Name: Tool Properties
 Visualization Manager:
   Class: ""
-  Global Options:
-    Fixed Frame: map
-    Background Color: 245; 245; 245
-    Frame Rate: 30
   Displays:
-    - Class: rviz/Grid
+    - Alpha: 0.0
+      Cell Size: 0.1
+      Class: rviz/Grid
+      Color: 100; 100; 100
+      Enabled: false
+      Line Style:
+        Line Width: 0.03
+        Value: Lines
       Name: Grid
-      Cell Size: 0.25
-      Plane Cell Count: 20
-      Color: 180; 180; 180
-      Enabled: true
+      Normal Cell Count: 0
+      Offset:
+        X: 0
+        Y: 0
+        Z: 0
+      Plane: XY
+      Plane Cell Count: 40
+      Reference Frame: map
+      Value: false
     - Class: rviz/MarkerArray
-      Name: Scene and events
-      Marker Topic: /markers
       Enabled: true
-    - Class: rviz/Path
-      Name: Search path
-      Topic: /search_path
-      Color: 30; 110; 230
-      Line Style: Lines
-      Line Width: 0.015
+      Marker Topic: /buffered_footprint_planner/markers
+      Name: Stage1Markers
+      Queue Size: 100
+      Value: true
+    - Class: rviz/InteractiveMarkers
+      Enable Transparency: true
       Enabled: true
-    - Class: rviz/Marker
-      Name: Timed vehicle
-      Marker Topic: /playback_vehicle
+      Name: SceneEditor
+      Show Axes: false
+      Show Descriptions: true
+      Show Visual Aids: false
+      Update Topic: /simulation/scene_editor/update
+      Value: true
+    - Class: brs_experiment/PlannerOverlay
       Enabled: true
+      Name: CurrentPlanner
+      Value: true
+  Enabled: true
+  Global Options:
+    Background Color: 0; 0; 0
+    Default Light: true
+    Fixed Frame: map
+    Frame Rate: 30
+  Name: root
   Tools:
-    - Class: rviz/Interact
     - Class: rviz/MoveCamera
+    - Class: rviz/Interact
     - Class: rviz/Select
+    - Class: rviz/FocusCamera
+    - Class: rviz/Measure
+  Value: true
   Views:
     Current:
-      Class: rviz/TopDownOrtho
       Angle: 0
-      Scale: 120
+      Class: brs_experiment/LockedTopDownOrtho
+      Name: Current View
+      Near Clip Distance: 0.01
+      Scale: 90
+      Target Frame: <Fixed Frame>
       X: 1.25
       Y: 2.25
+    Saved: ~
 Window Geometry:
-  Width: 1000
-  Height: 800
+  Height: 900
+  Width: 1440

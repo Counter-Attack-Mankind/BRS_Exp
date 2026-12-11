@@ -12,6 +12,33 @@ GeometricPoint Midpoint(const GeometricPoint& a, const GeometricPoint& b, int di
   return {0.5 * (a.s + b.s), 0.5 * (a.x + b.x), 0.5 * (a.y + b.y),
           a.yaw + 0.5 * d, 0.5 * (a.kappa + b.kappa), direction};
 }
+
+GeometricPoint AtStation(const std::vector<GeometricPoint>& points, double s,
+                         int direction) {
+  auto upper = std::lower_bound(
+      points.begin(), points.end(), s,
+      [](const GeometricPoint& point, double station) {
+        return point.s < station;
+      });
+  if (upper == points.begin()) {
+    GeometricPoint result = *upper; result.s = s; result.direction = direction;
+    return result;
+  }
+  if (upper == points.end()) {
+    GeometricPoint result = points.back(); result.s = s; result.direction = direction;
+    return result;
+  }
+  if (std::abs(upper->s - s) <= 1e-12) {
+    GeometricPoint result = *upper; result.direction = direction; return result;
+  }
+  const auto& a = *(upper - 1); const auto& b = *upper;
+  const double ratio = (s - a.s) / (b.s - a.s);
+  const double yaw_delta = std::atan2(std::sin(b.yaw - a.yaw),
+                                      std::cos(b.yaw - a.yaw));
+  return {s, a.x + ratio * (b.x - a.x), a.y + ratio * (b.y - a.y),
+          a.yaw + ratio * yaw_delta,
+          a.kappa + ratio * (b.kappa - a.kappa), direction};
+}
 }  // namespace
 
 bool ParameterizeByArcLength(const ProcessedPath& path,
@@ -24,29 +51,35 @@ bool ParameterizeByArcLength(const ProcessedPath& path,
     if (p.max_forward_speed <= 0.0 || p.max_reverse_speed <= 0.0 ||
         p.max_acceleration <= 0.0 || p.max_deceleration <= 0.0)
       throw std::runtime_error("speed and acceleration limits must be positive");
-    struct EdgeSegment { std::size_t first, last; int direction; }; // inclusive edge indices
-    std::vector<EdgeSegment> segments;
-    for (std::size_t i = 0; i + 1 < path.points.size(); ++i) {
-      const double ds = path.points[i + 1].s - path.points[i].s;
-      if (ds <= p.motion_epsilon) continue;
-      const int direction = path.points[i].direction;
-      if (direction != 1 && direction != -1)
-        throw std::runtime_error("invalid path direction");
-      if (!segments.empty() && segments.back().direction == direction &&
-          segments.back().last + 1 == i) {
-        segments.back().last = i;
-      } else {
-        segments.push_back({i, i, direction});
-      }
-    }
-    if (segments.empty()) throw std::runtime_error("path has no interval longer than motion_epsilon");
+    if (path.motion_segments.empty())
+      throw std::runtime_error("path has no motion segments derived from pieces");
 
     std::vector<TrajectoryPoint> result;
     double current_time = 0.0;
-    for (const auto& segment : segments) {
+    for (const auto& segment : path.motion_segments) {
+      if (segment.direction != 1 && segment.direction != -1)
+        throw std::runtime_error("invalid motion-segment direction");
+      if (!(segment.s_end > segment.s_begin))
+        throw std::runtime_error("non-positive motion segment from pieces");
       std::vector<GeometricPoint> nodes;
-      for (std::size_t i = segment.first; i <= segment.last + 1; ++i)
-        nodes.push_back(path.points[i]);
+      nodes.push_back(AtStation(path.points, segment.s_begin,
+                                segment.direction));
+      for (const auto& point : path.points) {
+        if (point.s > segment.s_begin + 1e-12 &&
+            point.s < segment.s_end - 1e-12) {
+          GeometricPoint value = point;
+          value.direction = segment.direction;
+          // Only exact/reversed duplicate arc-length samples are removed.
+          // Every positive ds, however small, remains inside this same scan.
+          if (value.s > nodes.back().s + 1e-12) nodes.push_back(value);
+        }
+      }
+      GeometricPoint end = AtStation(path.points, segment.s_end,
+                                     segment.direction);
+      if (end.s > nodes.back().s + 1e-12) nodes.push_back(end);
+      else nodes.back() = end;
+      if (nodes.size() < 2)
+        throw std::runtime_error("motion segment collapsed after duplicate removal");
       // Two zero-speed endpoints cannot represent a triangular profile. Add
       // one geometric midpoint without deleting or joining any motion segment.
       if (nodes.size() == 2)

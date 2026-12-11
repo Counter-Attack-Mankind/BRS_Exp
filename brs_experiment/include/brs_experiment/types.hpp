@@ -32,9 +32,17 @@ struct PathEvent {
   std::string type, note;
   bool retained = true;
 };
+struct MotionSegment {
+  double s_begin = 0.0;
+  double s_end = 0.0;
+  int direction = 1;
+};
 struct ProcessedPath {
   std::vector<GeometricPoint> points;
   std::vector<PathEvent> events;
+  // Derived only from nonzero original pieces and true direction changes.
+  // Sampling density and curvature events never create segment boundaries.
+  std::vector<MotionSegment> motion_segments;
   double length = 0.0;
   int gear_changes = 0;
   int curvature_jumps = 0;

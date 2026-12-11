@@ -1,17 +1,26 @@
 <launch>
   <arg name="planner" default="BRS"/>
-  <arg name="scene_file" default="$(find brs_experiment)/scenes/default_scene.yaml"/>
-  <arg name="results_root" default="$(find brs_experiment)/results"/>
   <arg name="launch_rviz" default="true"/>
+  <arg name="results_root" default="$(find brs_experiment)/results"/>
   <arg name="playback_speed" default="1.0"/>
-  <node pkg="brs_experiment" type="experiment_node" name="brs_experiment" output="screen" required="true">
-    <rosparam command="load" file="$(find brs_experiment)/config/experiment.yaml"/>
+  <arg name="playback_frequency_hz" default="100.0"/>
+  <arg name="swept_area_resolution" default="0.005"/>
+  <arg name="body_history_spacing" default="0.005"/>
+  <node pkg="brs_experiment" type="simulation_node"
+        name="brs_experiment_simulation" output="screen" required="true">
+    <rosparam command="load" file="$(find brs_experiment)/config/env.yaml"/>
+    <rosparam command="load" file="$(find brs_experiment)/config/planner.yaml"/>
     <param name="planner" value="$(arg planner)"/>
-    <param name="mode" value="simulation"/>
-    <param name="scene_file" value="$(arg scene_file)"/>
-    <param name="results_root" value="$(arg results_root)"/>
-    <param name="playback_speed" value="$(arg playback_speed)"/>
-    <param name="stay_alive" value="true"/>
+  </node>
+  <node pkg="brs_experiment" type="planning_node"
+        name="brs_experiment_planning" output="screen" required="true">
+    <rosparam command="load" file="$(find brs_experiment)/config/env.yaml"/>
+    <rosparam command="load" file="$(find brs_experiment)/config/planner.yaml"/>
+    <param name="results_directory" value="$(arg results_root)"/>
+    <param name="visualization/playback_speed" value="$(arg playback_speed)"/>
+    <param name="visualization/playback_frequency_hz" value="$(arg playback_frequency_hz)"/>
+    <param name="visualization/swept_area_resolution" value="$(arg swept_area_resolution)"/>
+    <param name="visualization/body_history_spacing" value="$(arg body_history_spacing)"/>
   </node>
   <node if="$(arg launch_rviz)" pkg="rviz" type="rviz" name="rviz"
         args="-d $(find brs_experiment)/rviz/experiment.rviz"/>

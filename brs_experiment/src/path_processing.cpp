@@ -101,6 +101,9 @@ bool ProcessPlannerPath(const nlohmann::json& response, double motion_epsilon,
       }
     }
     result.gear_changes = static_cast<int>(segments.size()) - 1;
+    for (const auto& segment : segments)
+      result.motion_segments.push_back(
+          {segment.s0, segment.s1, segment.direction});
 
     auto direction_at = [&](double s) {
       if (s >= pieces.back().s1 - 1e-12) return pieces.back().direction;

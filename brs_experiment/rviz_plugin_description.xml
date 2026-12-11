@@ -1,0 +1,15 @@
+<library path="lib/liblocked_top_down_ortho_view_controller">
+  <class name="brs_experiment/LockedTopDownOrtho"
+         type="brs_experiment::LockedTopDownOrthoViewController"
+         base_class_type="rviz::ViewController">
+    <description>
+      Top-down orthographic view with rotation fixed at zero while retaining
+      pan and zoom controls.
+    </description>
+  </class>
+  <class name="brs_experiment/PlannerOverlay"
+         type="brs_experiment::PlannerOverlayDisplay"
+         base_class_type="rviz::Display">
+    <description>Fixed top-left current-planner label.</description>
+  </class>
+</library>

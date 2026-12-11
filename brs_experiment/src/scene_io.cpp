@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <cmath>
 #include <yaml-cpp/yaml.h>
 
 namespace brs_experiment {
@@ -50,6 +51,21 @@ bool LoadScene(const std::string& file, Scene* scene, std::string* error) {
         value.obstacles.push_back(o);
       }
     }
+    constexpr double kGoalYaw = -1.5707963267948966;
+    if (std::abs(value.bounds[0]) > 1e-12 ||
+        std::abs(value.bounds[1] - 2.5) > 1e-12 ||
+        std::abs(value.bounds[2]) > 1e-12 ||
+        std::abs(value.bounds[3] - 4.5) > 1e-12 ||
+        std::abs(value.goal.x - 1.1765) > 1e-12 ||
+        std::abs(value.goal.y - 4.375) > 1e-12 ||
+        std::abs(value.goal.yaw - kGoalYaw) > 1e-12)
+      throw std::runtime_error("scene does not use the fixed bounds and goal");
+    if (value.obstacles.size() != 5)
+      throw std::runtime_error("scene must contain exactly five obstacles");
+    for (const auto& obstacle : value.obstacles)
+      if (std::abs(obstacle.length - 0.17) > 1e-12 ||
+          std::abs(obstacle.width - 0.17) > 1e-12)
+        throw std::runtime_error("all obstacles must be 0.17 m by 0.17 m");
     *scene = std::move(value);
     return true;
   } catch (const std::exception& e) {

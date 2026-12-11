@@ -1,0 +1,12 @@
+{
+  "curvature_jumps": 0,
+  "failure_reason": "",
+  "gear_changes": 1,
+  "path_length": 3.978535777145368,
+  "planner": "BRS",
+  "search_planning_time": 0.096293332,
+  "success": true,
+  "task_id": 0,
+  "time_parameterization_time": 1.6161e-05,
+  "trajectory_total_time": 21.233299662660837
+}

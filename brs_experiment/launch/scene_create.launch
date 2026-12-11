@@ -1,12 +1,18 @@
 <launch>
-  <arg name="template_scene" default="$(find brs_experiment)/scenes/default_scene.yaml"/>
-  <arg name="tasks_root" default="$(find brs_experiment)/scenes/tasks"/>
   <arg name="launch_rviz" default="true"/>
-  <node pkg="brs_experiment" type="scene_editor_node" name="brs_scene_editor" output="screen" required="true">
-    <param name="template_scene" value="$(arg template_scene)"/>
+  <arg name="tasks_root" default="$(find brs_experiment)/scenes/tasks"/>
+  <node pkg="brs_experiment" type="simulation_node"
+        name="brs_experiment_simulation" output="screen" required="false">
+    <rosparam command="load" file="$(find brs_experiment)/config/env.yaml"/>
+    <rosparam command="load" file="$(find brs_experiment)/config/planner.yaml"/>
+    <param name="planner" value="BRS"/>
+  </node>
+  <node pkg="brs_experiment" type="scene_recorder_node"
+        name="brs_experiment_scene_recorder" output="screen" required="false">
+    <rosparam command="load" file="$(find brs_experiment)/config/env.yaml"/>
+    <rosparam command="load" file="$(find brs_experiment)/config/planner.yaml"/>
     <param name="tasks_root" value="$(arg tasks_root)"/>
-    <param name="default_obstacle_length" value="0.17"/>
-    <param name="default_obstacle_width" value="0.17"/>
+    <param name="shutdown_launch_on_completion" value="true"/>
   </node>
   <node if="$(arg launch_rviz)" pkg="rviz" type="rviz" name="rviz"
         args="-d $(find brs_experiment)/rviz/scene_editor.rviz"/>
