@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "units": {
+    "length": "m",
+    "angle": "rad",
+    "curvature": "1/m",
+    "time": "s"
+  },
+  "vehicle": {
+    "wheelbase": 0.143,
+    "front_from_rear_axle": 0.179,
+    "rear_from_rear_axle": 0.032,
+    "width": 0.191,
+    "max_steering_angle": 0.3491
+  },
+  "minimum_turning_radius": 0.3928475285683102,
+  "planning": {
+    "sample_spacing": 0.01,
+    "safety_margin": 0.01,
+    "collision_step": 0.005,
+    "terminal_reverse_distance": 0.2,
+    "time_limit": 10,
+    "return_reserve": 0.2,
+    "heuristic_resolution": 0.026189835237887347,
+    "max_grid_cells": 1000000,
+    "max_search_nodes": 150000,
+    "max_output_samples": 1000000,
+    "position_tolerance": 0.000001,
+    "heading_tolerance": 1e-7,
+    "event_curvature_tolerance": 1e-8,
+    "selection_reverse_weight": 1.35,
+    "selection_gear_penalty": 0.13094917618943674,
+    "selection_steering_weight": 0.052379670475774694,
+    "brs": {
+      "primitive_lengths": [
+        0.10475934095154939,
+        0.20951868190309877,
+        0.3142780228546482
+      ],
+      "prefix_lengths": [
+        0.10475934095154939,
+        0.20951868190309877,
+        0.3142780228546482
+      ],
+      "direct_ramps": [
+        0.10475934095154939,
+        0.20951868190309877
+      ],
+      "direct_radius_factors": [
+        1,
+        1.3,
+        1.7
+      ],
+      "primitive_ramp": 0.026189835237887347,
+      "xy_resolution": 0.026189835237887347,
+      "yaw_resolution": 0.08726646259971647,
+      "shot_interval": 10,
+      "reverse_weight": 1.35,
+      "direct_candidate_limit": 3,
+      "candidate_limit": 30,
+      "selection_seconds": 0.5,
+      "small_search_seconds": 0.25,
+      "medium_search_seconds": 0.1,
+      "prefix_depth": 2,
+      "prefix_state_limit": 128,
+      "maximum_cusps": 3,
+      "levels": 3,
+      "child_levels": 1,
+      "small_angle_degrees": 45,
+      "medium_angle_degrees": 135
+    },
+    "ha": {
+      "xy_resolution": 0.026189835237887347,
+      "yaw_resolution": 0.08726646259971647,
+      "primitive_length": 0.07856950571366204,
+      "shot_interval": 5,
+      "steering_fractions": [
+        -1,
+        -0.5,
+        0,
+        0.5,
+        1
+      ],
+      "reverse_weight": 2,
+      "gear_penalty": 0.2618983523788735,
+      "steering_change_weight": 0.10475934095154939
+    }
+  },
+  "notes": {
+    "defaults": "Distance defaults proportional to R/15 are recomputed from the request vehicle; the numbers in this file correspond to the listed vehicle.",
+    "time_limit": "One shared wall clock includes request geometry validation, map construction, planning and uniform sample export. The search deadline is time_limit minus return_reserve; export may use the reserve. CLI file serialization is outside the API timer.",
+    "selection_metric": "Sum(length*(reverse?selection_reverse_weight:1)) + selection_gear_penalty*gear_changes + selection_steering_weight*R*sum(abs(kappa_start-previous_kappa_end)). Initial previous curvature is zero. Continuous ramps do not add a jump term.",
+    "selection_units": "selection_gear_penalty and selection_steering_weight have units of metres. All public distance parameters are physical metres, including HA penalties.",
+    "ha_steering_fractions": "Fractions of maximum curvature 1/R, not fractions of the steering angle.",
+    "yaw_resolution": "Rounded to the nearest integer number of bins around a full circle.",
+    "maximum_cusps": "BRS complete-path hard cap including retained prefixes. Does not limit HA.",
+    "curvature_event_tolerance": "Only used to recognize numerical curvature jumps when exporting events; not a collision or steering-limit relaxation.",
+    "fan_levels": "BRS sampled family geometry is retained in normalized coordinates: level1 radius factors[1,1.4], level2/3[1,1.4,1.8,2.4]; ramp lengths [4,8] for levels1/2 and [1] for level3; physical lengths multiply R/15. Goal stems terminal_reverse_distance+[0,8,16]*R/15; start stems[0,8]*R/15. Angles sample 15 degrees for levels1/2 and 1 degree for level3, through 150 degrees. These finite family definitions are fixed implementation constants.",
+    "no_time_profile": "The response contains geometric path and events only. Controller-side velocity and steering-time scheduling remain separate.",
+    "resource_limits": "At most 10000 vertices per polygon and 100000 vertices in total, 10000 obstacle polygons, 2000000 output samples, and 5000000 heuristic grid cells. Polygon checking and searches use the shared deadline."
+  }
+}

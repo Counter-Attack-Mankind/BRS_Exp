@@ -1,0 +1,14 @@
+<launch>
+  <arg name="planner" default="BRS"/>
+  <arg name="tasks_root" default="$(find brs_experiment)/scenes/tasks"/>
+  <arg name="results_root" default="$(find brs_experiment)/results"/>
+  <!-- required=true makes roslaunch terminate after this finite batch node exits. -->
+  <node pkg="brs_experiment" type="experiment_node" name="brs_batch_experiment" output="screen" required="true">
+    <rosparam command="load" file="$(find brs_experiment)/config/experiment.yaml"/>
+    <param name="planner" value="$(arg planner)"/>
+    <param name="mode" value="experiment"/>
+    <param name="scene_file" value="$(arg tasks_root)"/>
+    <param name="results_root" value="$(arg results_root)"/>
+    <param name="stay_alive" value="false"/>
+  </node>
+</launch>

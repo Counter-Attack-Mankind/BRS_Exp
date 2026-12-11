@@ -1,0 +1,11 @@
+task_id: 0
+frame_id: map
+map: {x_min: 0.0, x_max: 2.5, y_min: 0.0, y_max: 4.5}
+start: {x: 0.50, y: 1.25, yaw: 0.0}
+goal: {x: 1.1765, y: 4.375, yaw: 0.0}
+obstacles:
+  - {id: box_1, x: 1.20, y: 0.70, yaw: 0.0, length: 0.17, width: 0.17}
+  - {id: box_2, x: 2.35, y: 1.25, yaw: 0.35, length: 0.17, width: 0.17}
+  - {id: box_3, x: 2.30, y: 1.85, yaw: -0.30, length: 0.17, width: 0.17}
+  - {id: box_4, x: 2.20, y: 2.45, yaw: 0.0, length: 0.17, width: 0.17}
+  - {id: box_5, x: 2.00, y: 2.00, yaw: -0.30, length: 0.17, width: 0.17}

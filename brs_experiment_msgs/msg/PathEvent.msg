@@ -1,0 +1,11 @@
+float64 s
+float64 x
+float64 y
+float64 yaw
+int8 direction_before
+int8 direction_after
+float64 kappa_before
+float64 kappa_after
+string type
+bool retained
+string note

@@ -1,0 +1,18 @@
+<launch>
+  <arg name="planner" default="BRS"/>
+  <arg name="scene_file" default="$(find brs_experiment)/scenes/default_scene.yaml"/>
+  <arg name="results_root" default="$(find brs_experiment)/results"/>
+  <arg name="launch_rviz" default="true"/>
+  <arg name="playback_speed" default="1.0"/>
+  <node pkg="brs_experiment" type="experiment_node" name="brs_experiment" output="screen" required="true">
+    <rosparam command="load" file="$(find brs_experiment)/config/experiment.yaml"/>
+    <param name="planner" value="$(arg planner)"/>
+    <param name="mode" value="simulation"/>
+    <param name="scene_file" value="$(arg scene_file)"/>
+    <param name="results_root" value="$(arg results_root)"/>
+    <param name="playback_speed" value="$(arg playback_speed)"/>
+    <param name="stay_alive" value="true"/>
+  </node>
+  <node if="$(arg launch_rviz)" pkg="rviz" type="rviz" name="rviz"
+        args="-d $(find brs_experiment)/rviz/experiment.rviz"/>
+</launch>

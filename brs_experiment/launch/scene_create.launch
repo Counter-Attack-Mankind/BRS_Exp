@@ -1,0 +1,13 @@
+<launch>
+  <arg name="template_scene" default="$(find brs_experiment)/scenes/default_scene.yaml"/>
+  <arg name="tasks_root" default="$(find brs_experiment)/scenes/tasks"/>
+  <arg name="launch_rviz" default="true"/>
+  <node pkg="brs_experiment" type="scene_editor_node" name="brs_scene_editor" output="screen" required="true">
+    <param name="template_scene" value="$(arg template_scene)"/>
+    <param name="tasks_root" value="$(arg tasks_root)"/>
+    <param name="default_obstacle_length" value="0.17"/>
+    <param name="default_obstacle_width" value="0.17"/>
+  </node>
+  <node if="$(arg launch_rviz)" pkg="rviz" type="rviz" name="rviz"
+        args="-d $(find brs_experiment)/rviz/scene_editor.rviz"/>
+</launch>

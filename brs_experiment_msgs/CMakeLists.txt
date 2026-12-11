@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.0.2)
+project(brs_experiment_msgs)
+find_package(catkin REQUIRED COMPONENTS message_generation std_msgs)
+add_message_files(FILES TrajectoryPoint.msg Trajectory.msg PathEvent.msg)
+generate_messages(DEPENDENCIES std_msgs)
+catkin_package(CATKIN_DEPENDS message_runtime std_msgs)

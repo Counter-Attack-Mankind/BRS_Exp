@@ -1,0 +1,3 @@
+scene_file,task_id,planner,success,search_planning_time,time_parameterization_time,path_length,gear_changes,curvature_jumps,trajectory_total_time,failure_reason,result_directory
+"/mnt/e/Development/deskbox/technology/汇总代码/BRS_Experiment/src/brs_experiment/scenes/tasks/task_001/scene.yaml",1,BRS,1,0.0754472,1.639e-05,4.5471,1,0,23.3861,"","/mnt/e/Development/deskbox/technology/汇总代码/BRS_Experiment/src/brs_experiment/results/experiment/BRS/20261211_235752_896_task_001"
+"/mnt/e/Development/deskbox/technology/汇总代码/BRS_Experiment/src/brs_experiment/scenes/tasks/task_002/scene.yaml",2,BRS,1,0.072945,1.588e-05,4.5471,1,0,23.3861,"","/mnt/e/Development/deskbox/technology/汇总代码/BRS_Experiment/src/brs_experiment/results/experiment/BRS/20261211_235753_012_task_002"

@@ -1,0 +1,2 @@
+task_id,planner,success,search_planning_time,time_parameterization_time,path_length,gear_changes,curvature_jumps,trajectory_total_time,failure_reason
+1,BRS,1,0.0754472,1.639e-05,4.5471,1,0,23.3861,""

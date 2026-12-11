@@ -1,0 +1,45 @@
+Panels:
+  - Class: rviz/Displays
+  - Class: rviz/Views
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Fixed Frame: map
+    Background Color: 245; 245; 245
+    Frame Rate: 30
+  Displays:
+    - Class: rviz/Grid
+      Name: Grid
+      Cell Size: 0.25
+      Plane Cell Count: 20
+      Color: 180; 180; 180
+      Enabled: true
+    - Class: rviz/MarkerArray
+      Name: Scene and events
+      Marker Topic: /markers
+      Enabled: true
+    - Class: rviz/Path
+      Name: Search path
+      Topic: /search_path
+      Color: 30; 110; 230
+      Line Style: Lines
+      Line Width: 0.015
+      Enabled: true
+    - Class: rviz/Marker
+      Name: Timed vehicle
+      Marker Topic: /playback_vehicle
+      Enabled: true
+  Tools:
+    - Class: rviz/Interact
+    - Class: rviz/MoveCamera
+    - Class: rviz/Select
+  Views:
+    Current:
+      Class: rviz/TopDownOrtho
+      Angle: 0
+      Scale: 120
+      X: 1.25
+      Y: 2.25
+Window Geometry:
+  Width: 1000
+  Height: 800
