@@ -87,7 +87,8 @@ add_dependencies(real_vehicle_execution ${${PROJECT_NAME}_EXPORTED_TARGETS}
   ${catkin_EXPORTED_TARGETS})
 add_executable(real_vehicle_node src/real_vehicle_node.cpp)
 target_link_libraries(real_vehicle_node brs_experiment_common
-  real_vehicle_execution scene_core scene_visualizer yaml-cpp
+  real_vehicle_execution scene_core scene_visualizer
+  swept_area_visualizer yaml-cpp
   ${catkin_LIBRARIES})
 add_dependencies(real_vehicle_node ${${PROJECT_NAME}_EXPORTED_TARGETS}
   ${catkin_EXPORTED_TARGETS})

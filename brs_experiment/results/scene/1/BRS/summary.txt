@@ -1,3 +1,0 @@
-trajectory_validation_status=passed
-tracking_status=succeeded
-tracking_reason=terminal pose and stationary state confirmed
