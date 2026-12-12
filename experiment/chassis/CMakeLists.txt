@@ -1,9 +1,6 @@
 cmake_minimum_required(VERSION 2.8.3)
 project(chassis)
 
-option(BUILD_CHASSIS_HARDWARE
-  "Build the physical serial chassis node (requires TinyProtocol)" OFF)
-
 ## Compile as C++11, supported in ROS Kinetic and newer
 add_compile_options(-std=c++11)
 
@@ -50,21 +47,8 @@ include_directories(
 add_executable(chassis_command_guard_node src/chassis_command_guard.cpp)
 add_executable(steering_limit_calibration_node
   src/steering_limit_calibration_node.cpp)
-if(BUILD_CHASSIS_HARDWARE)
-  find_path(TINYPROTOCOL_INCLUDE_DIR TinyProtocol.h)
-  find_library(TINYPROTOCOL_LIBRARY tinyprotocol)
-  if(NOT TINYPROTOCOL_INCLUDE_DIR OR NOT TINYPROTOCOL_LIBRARY)
-    message(FATAL_ERROR
-      "BUILD_CHASSIS_HARDWARE=ON requires TinyProtocol headers/library")
-  endif()
-  include_directories(${TINYPROTOCOL_INCLUDE_DIR})
-  add_executable(${PROJECT_NAME}_node src/chassis_node.cpp)
-  target_compile_options(${PROJECT_NAME}_node PRIVATE -O0 -UNDEBUG)
-  add_dependencies(${PROJECT_NAME}_node ${${PROJECT_NAME}_EXPORTED_TARGETS}
-    ${catkin_EXPORTED_TARGETS})
-  target_link_libraries(${PROJECT_NAME}_node ${catkin_LIBRARIES}
-    tinyprotocol)
-endif()
+add_executable(${PROJECT_NAME}_node src/chassis_node.cpp)
+target_compile_options(${PROJECT_NAME}_node PRIVATE -O0 -UNDEBUG)
 
 ## Rename C++ executable without prefix
 ## The above recommended prefix causes long target names, the following renames the
@@ -78,9 +62,12 @@ add_dependencies(chassis_command_guard_node
   ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
 add_dependencies(steering_limit_calibration_node
   ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+add_dependencies(${PROJECT_NAME}_node ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS})
 
 ## Specify libraries to link a library or executable target against
 target_link_libraries(steering_limit_calibration_node
   ${catkin_LIBRARIES}
 )
 target_link_libraries(chassis_command_guard_node ${catkin_LIBRARIES})
+target_link_libraries(${PROJECT_NAME}_node ${catkin_LIBRARIES} tinyprotocol)

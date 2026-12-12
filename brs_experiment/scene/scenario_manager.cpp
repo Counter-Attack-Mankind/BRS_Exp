@@ -44,8 +44,8 @@ bool ScenarioManager::Load(const ros::NodeHandle& node) {
     ROS_ERROR("Invalid or missing fixed goal in env.yaml");
     return false;
   }
-  constexpr double kGoalX = 1.1765;
-  constexpr double kGoalY = 4.375;
+  constexpr double kGoalX = 1.2500;
+  constexpr double kGoalY = 4.4385;
   constexpr double kGoalYaw = -1.5707963267948966;
   if (std::abs(bounds_[0]) > 1e-12 || std::abs(bounds_[1] - 2.5) > 1e-12 ||
       std::abs(bounds_[2]) > 1e-12 || std::abs(bounds_[3] - 4.5) > 1e-12 ||

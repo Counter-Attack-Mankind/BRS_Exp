@@ -1,41 +1,73 @@
 Panels:
   - Class: rviz/Displays
     Name: Displays
+  - Class: rviz/Tool Properties
+    Name: Tool Properties
 Visualization Manager:
   Class: ""
-  Global Options:
-    Background Color: 0; 0; 0
-    Fixed Frame: map
-    Frame Rate: 30
   Displays:
+    - Alpha: 0.0
+      Cell Size: 0.1
+      Class: rviz/Grid
+      Color: 100; 100; 100
+      Enabled: false
+      Line Style:
+        Line Width: 0.03
+        Value: Lines
+      Name: Grid
+      Normal Cell Count: 0
+      Offset: {X: 0, Y: 0, Z: 0}
+      Plane: XY
+      Plane Cell Count: 40
+      Reference Frame: map
+      Value: false
     - Class: rviz/MarkerArray
       Enabled: true
       Marker Topic: /real_vehicle/markers
-      Name: Experiment status and footprints
+      Name: RealVehiclePlanningAndTracking
+      Queue Size: 1000
+      Value: true
     - Class: rviz/Path
       Enabled: true
       Name: BRS reference path
       Topic: /real_vehicle/reference_path/brs
-      Color: 25; 120; 255
+      Color: 23; 100; 160
       Line Style: Lines
-      Line Width: 0.02
+      Line Width: 0.03
       Pose Style: None
     - Class: rviz/Path
       Enabled: true
       Name: HA reference path
       Topic: /real_vehicle/reference_path/ha
-      Color: 235; 55; 55
+      Color: 181; 59; 57
       Line Style: Lines
-      Line Width: 0.02
+      Line Width: 0.03
       Pose Style: None
+  Enabled: true
+  Global Options:
+    Background Color: 0; 0; 0
+    Default Light: true
+    Fixed Frame: map
+    Frame Rate: 30
+  Name: root
   Tools:
-    - Class: rviz/Interact
     - Class: rviz/MoveCamera
+    - Class: rviz/Interact
+    - Class: rviz/Select
+    - Class: rviz/FocusCamera
+    - Class: rviz/Measure
+  Value: true
   Views:
     Current:
+      Angle: 0
       Class: brs_experiment/LockedTopDownOrtho
-      Name: Locked top-down
-      Scale: 120
+      Name: Current View
+      Near Clip Distance: 0.01
+      Scale: 90
+      Target Frame: <Fixed Frame>
+      X: 1.25
+      Y: 2.25
+    Saved: ~
 Window Geometry:
   Height: 900
-  Width: 700
+  Width: 1440

@@ -10,8 +10,8 @@ start:
   y: 1.25
   yaw: 0
 goal:
-  x: 1.1765
-  y: 4.375
+  x: 1.25
+  y: 4.4385
   yaw: -1.5707963267948966
 obstacles:
   - id: box_1

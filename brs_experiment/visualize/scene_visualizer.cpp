@@ -47,7 +47,7 @@ void SceneVisualizer::QueueObstacle(const scene::SceneObstacle& obstacle,
                                  palette::ObstacleEdge(), marker_id,
                                  "scene_obstacle_outline");
   VisualizationPlot::PlotText(obstacle.x, obstacle.y,
-                              std::to_string(index + 1), 0.08, Color::Black,
+                              obstacle.id, 0.08, Color::Black,
                               marker_id, "scene_obstacle_label");
 }
 

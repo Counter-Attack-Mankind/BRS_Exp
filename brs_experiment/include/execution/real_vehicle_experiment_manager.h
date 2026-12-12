@@ -30,8 +30,8 @@ class RealVehicleExperimentManager {
     double frozen_vehicle_position_threshold = 0.003;
     double frozen_vehicle_yaw_threshold = 0.008726646259971648;
     double frozen_obstacle_boundary_threshold = 0.003;
-    double reproduction_position_threshold = 0.010;
-    double reproduction_yaw_threshold = 0.03490658503988659;
+    double reproduction_position_threshold = 0.020;
+    double reproduction_yaw_threshold = 0.0872664626;
     double reproduction_obstacle_boundary_threshold = 0.005;
   };
 

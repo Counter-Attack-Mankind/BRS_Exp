@@ -8,7 +8,6 @@
 #include <sandbox_msgs/Trajectory.h>
 #include <sandbox_msgs/TrajectoryPoint.h>
 #include <std_msgs/Bool.h>
-#include <visualization_msgs/MarkerArray.h>
 
 #include <pocket_planner/planner.hpp>
 
@@ -32,10 +31,14 @@
 #include "brs_experiment/path_processing.hpp"
 #include "brs_experiment/scene_io.hpp"
 #include "brs_experiment/time_parameterization.hpp"
+#include "common/math/pose.h"
 #include "execution/real_vehicle_experiment_manager.h"
 #include "execution/real_vehicle_logger.h"
 #include "planning/hybrid_astar/vehicle_parameter.h"
 #include "scene/mocap_scene_provider.h"
+#include "visualize/scene_visualizer.h"
+#include "visualize/visualization_palette.h"
+#include "visualize/visualization_plot.h"
 
 namespace fs = std::filesystem;
 namespace be = brs_experiment;
@@ -104,6 +107,7 @@ class RealVehicleNode {
 
   ~RealVehicleNode() {
     shutting_down_ = true;
+    record_closed_loop_history_ = false;
     if (worker_.joinable()) worker_.join();
     PublishSafetyHold();
     logger_.Stop();
@@ -122,6 +126,8 @@ class RealVehicleNode {
     static_scene.bounds = bounds_;
     static_scene.goal = goal_;
     if (!mocap_.Initialize(private_, static_scene)) return false;
+    scene_visualizer_.Initialize(private_, frame_id_, vehicle_,
+                                 "/real_vehicle/markers");
 
     trajectory_publisher_ = private_.advertise<sandbox_msgs::Trajectory>(
         "/traj", 1, true);
@@ -134,8 +140,6 @@ class RealVehicleNode {
         planner_ == "BRS" ? "/real_vehicle/reference_path/brs"
                           : "/real_vehicle/reference_path/ha",
         1, true);
-    marker_publisher_ = private_.advertise<visualization_msgs::MarkerArray>(
-        "/real_vehicle/markers", 1, true);
     tracking_subscriber_ = private_.subscribe(
         "/tracking_status", 10, &RealVehicleNode::TrackingStatusCallback,
         this);
@@ -195,8 +199,8 @@ class RealVehicleNode {
         std::abs(bounds_[1] - 2.5) > 1e-12 ||
         std::abs(bounds_[2]) > 1e-12 ||
         std::abs(bounds_[3] - 4.5) > 1e-12 ||
-        std::abs(goal_.x - 1.1765) > 1e-12 ||
-        std::abs(goal_.y - 4.375) > 1e-12 ||
+        std::abs(goal_.x - 1.2500) > 1e-12 ||
+        std::abs(goal_.y - 4.4385) > 1e-12 ||
         std::abs(goal_.yaw + 1.5707963267948966) > 1e-12) {
       ROS_ERROR("The real-vehicle field and goal are fixed by the protocol");
       return false;
@@ -218,6 +222,7 @@ class RealVehicleNode {
     private_.param("planning/terminal_reverse_distance", terminal_reverse_,
                    0.20);
     private_.param("planning/time_limit", time_limit_, 10.0);
+    if (!ValidateFixedGoalGeometry()) return false;
     private_.param("processing/motion_epsilon", motion_epsilon_, 1e-4);
     private_.param("processing/short_segment_threshold", short_threshold_,
                    0.01);
@@ -239,6 +244,34 @@ class RealVehicleNode {
       ROS_ERROR("results_directory must be configured");
       return false;
     }
+    return true;
+  }
+
+  bool ValidateFixedGoalGeometry() const {
+    const auto inside_buffered_bounds = [&](const scene::Pose2d& pose) {
+      const auto box = vehicle_.GenerateBox(
+          common::math::Pose(pose.x, pose.y, pose.yaw));
+      return box.min_x() >= bounds_[0] + safety_margin_ &&
+             box.max_x() <= bounds_[1] - safety_margin_ &&
+             box.min_y() >= bounds_[2] + safety_margin_ &&
+             box.max_y() <= bounds_[3] - safety_margin_;
+    };
+    if (!inside_buffered_bounds(goal_)) {
+      ROS_ERROR("Fixed goal violates the %.3f m workspace safety buffer",
+                safety_margin_);
+      return false;
+    }
+    scene::Pose2d reverse_entry = goal_;
+    reverse_entry.x += terminal_reverse_ * std::cos(goal_.yaw);
+    reverse_entry.y += terminal_reverse_ * std::sin(goal_.yaw);
+    if (!inside_buffered_bounds(reverse_entry)) {
+      ROS_ERROR("The %.3f m terminal reverse entry violates the workspace "
+                "safety buffer", terminal_reverse_);
+      return false;
+    }
+    ROS_INFO("Fixed goal and %.3f m terminal reverse entry pass the %.3f m "
+             "workspace safety-buffer check", terminal_reverse_,
+             safety_margin_);
     return true;
   }
 
@@ -749,93 +782,10 @@ class RealVehicleNode {
     }
   }
 
-  visualization_msgs::Marker FootprintMarker(
-      const scene::Pose2d& pose, int id, const std::string& name,
-      float red, float green, float blue, float alpha) const {
-    visualization_msgs::Marker marker;
-    marker.header.frame_id = frame_id_;
-    marker.header.stamp = ros::Time::now();
-    marker.ns = name;
-    marker.id = id;
-    marker.type = visualization_msgs::Marker::LINE_STRIP;
-    marker.action = visualization_msgs::Marker::ADD;
-    marker.scale.x = 0.012;
-    marker.color.r = red;
-    marker.color.g = green;
-    marker.color.b = blue;
-    marker.color.a = alpha;
-    const double front = vehicle_.wheel_base + vehicle_.front_hang;
-    const double rear = -vehicle_.rear_hang;
-    const double half_width = 0.5 * vehicle_.width;
-    for (const auto& p : std::vector<std::pair<double, double>>{
-             {rear, -half_width}, {front, -half_width},
-             {front, half_width}, {rear, half_width},
-             {rear, -half_width}}) {
-      geometry_msgs::Point point;
-      point.x = pose.x + std::cos(pose.yaw) * p.first -
-                std::sin(pose.yaw) * p.second;
-      point.y = pose.y + std::sin(pose.yaw) * p.first +
-                std::cos(pose.yaw) * p.second;
-      marker.points.push_back(point);
-    }
-    return marker;
-  }
-
-  visualization_msgs::Marker GhostFootprintMarker(
-      const scene::Pose2d& pose) const {
-    auto marker = FootprintMarker(pose, 2, "brs_start_ghost",
-                                  0.15f, 0.45f, 1.0f, 0.55f);
-    const auto corners = marker.points;
-    marker.type = visualization_msgs::Marker::LINE_LIST;
-    marker.points.clear();
-    constexpr int kDashesPerEdge = 8;
-    for (std::size_t edge = 0; edge + 1 < corners.size(); ++edge) {
-      for (int dash = 0; dash < kDashesPerEdge; dash += 2) {
-        for (int endpoint : {dash, dash + 1}) {
-          const double ratio = static_cast<double>(endpoint) /
-                               kDashesPerEdge;
-          geometry_msgs::Point point;
-          point.x = corners[edge].x +
-                    ratio * (corners[edge + 1].x - corners[edge].x);
-          point.y = corners[edge].y +
-                    ratio * (corners[edge + 1].y - corners[edge].y);
-          marker.points.push_back(point);
-        }
-      }
-    }
-    return marker;
-  }
-
-  visualization_msgs::Marker PolygonMarker(
-      const std::vector<common::math::Vec2d>& points, int id,
-      const std::string& name, float red, float green, float blue,
-      float alpha) const {
-    visualization_msgs::Marker marker;
-    marker.header.frame_id = frame_id_;
-    marker.header.stamp = ros::Time::now();
-    marker.ns = name;
-    marker.id = id;
-    marker.type = visualization_msgs::Marker::LINE_STRIP;
-    marker.action = visualization_msgs::Marker::ADD;
-    marker.scale.x = 0.010;
-    marker.color.r = red;
-    marker.color.g = green;
-    marker.color.b = blue;
-    marker.color.a = alpha;
-    for (const auto& source : points) {
-      geometry_msgs::Point point;
-      point.x = source.x();
-      point.y = source.y();
-      marker.points.push_back(point);
-    }
-    if (!marker.points.empty()) marker.points.push_back(marker.points.front());
-    return marker;
-  }
-
   void UpdateClosedLoopHistory(
       const scene::SceneSnapshot& snapshot,
       const scene::MocapSceneProvider::Status& status) {
-    if (!status.vehicle_fresh) return;
+    if (!record_closed_loop_history_ || !status.vehicle_fresh) return;
     geometry_msgs::Point point;
     point.x = snapshot.start.x;
     point.y = snapshot.start.y;
@@ -846,62 +796,31 @@ class RealVehicleNode {
       closed_loop_history_.push_back(point);
   }
 
-  visualization_msgs::Marker ClosedLoopHistoryMarker() const {
-    visualization_msgs::Marker marker;
-    marker.header.frame_id = frame_id_;
-    marker.header.stamp = ros::Time::now();
-    marker.ns = "closed_loop_history";
-    marker.id = 5;
-    marker.type = visualization_msgs::Marker::LINE_STRIP;
-    marker.action = visualization_msgs::Marker::ADD;
-    marker.scale.x = 0.018;
-    marker.color.r = planner_ == "BRS" ? 0.09f : 0.71f;
-    marker.color.g = planner_ == "BRS" ? 0.39f : 0.23f;
-    marker.color.b = planner_ == "BRS" ? 0.63f : 0.22f;
-    marker.color.a = 0.85f;
-    marker.points = closed_loop_history_;
-    return marker;
-  }
-
   void PublishVisualization(const scene::SceneSnapshot& snapshot,
                             double now) {
-    visualization_msgs::MarkerArray array;
-    visualization_msgs::Marker clear;
-    clear.action = visualization_msgs::Marker::DELETEALL;
-    array.markers.push_back(clear);
-    array.markers.push_back(FootprintMarker(snapshot.start, 1,
-        "current_vehicle", 0.95f, 0.95f, 0.95f, 1.0f));
-    if (planner_ == "HA") {
-      array.markers.push_back(GhostFootprintMarker(baseline_.start));
+    scene_visualizer_.QueueMap(snapshot);
+    for (std::size_t i = 0; i < snapshot.obstacles.size(); ++i)
+      scene_visualizer_.QueueObstacle(snapshot.obstacles[i], i);
+    scene_visualizer_.QueueGoal(goal_);
+    if (planner_ == "HA") scene_visualizer_.QueueStart(baseline_.start, true);
+    const std::string vehicle_label = last_status_.vehicle_id >= 0
+        ? "VEHICLE " + std::to_string(last_status_.vehicle_id)
+        : "VEHICLE";
+    scene_visualizer_.QueueVehicle(snapshot.start, vehicle_label);
+
+    if (closed_loop_history_.size() >= 2) {
+      std::vector<double> x;
+      std::vector<double> y;
+      x.reserve(closed_loop_history_.size());
+      y.reserve(closed_loop_history_.size());
+      for (const auto& point : closed_loop_history_) {
+        x.push_back(point.x);
+        y.push_back(point.y);
+      }
+      VisualizationPlot::Plot(
+          x, y, 0.018, visualization::palette::PlannerReverse(planner_), 0,
+          "actual_vehicle_trail");
     }
-    array.markers.push_back(PolygonMarker(
-        {{bounds_[0], bounds_[2]}, {bounds_[1], bounds_[2]},
-         {bounds_[1], bounds_[3]}, {bounds_[0], bounds_[3]}},
-        3, "field_boundary", 0.65f, 0.65f, 0.65f, 1.0f));
-    int obstacle_marker_id = 100;
-    for (const auto& obstacle : snapshot.obstacles) {
-      array.markers.push_back(PolygonMarker(
-          obstacle.polygon().points(), obstacle_marker_id++, "obstacles",
-          0.95f, 0.75f, 0.15f, 1.0f));
-    }
-    array.markers.push_back(FootprintMarker(
-        goal_, 4, "fixed_goal", 0.65f, 0.25f, 0.80f, 0.9f));
-    array.markers.push_back(ClosedLoopHistoryMarker());
-    visualization_msgs::Marker text;
-    text.header.frame_id = frame_id_;
-    text.header.stamp = ros::Time::now();
-    text.ns = "experiment_status";
-    text.id = 10;
-    text.type = visualization_msgs::Marker::TEXT_VIEW_FACING;
-    text.action = visualization_msgs::Marker::ADD;
-    text.pose.position.x = bounds_[0] + 0.05;
-    text.pose.position.y = bounds_[3] - 0.10;
-    text.pose.position.z = 0.18;
-    text.scale.z = 0.10;
-    text.color.r = 1.0;
-    text.color.g = 1.0;
-    text.color.b = 1.0;
-    text.color.a = 1.0;
     std::ostringstream label;
     label << "Scene " << scene_id_ << " | " << planner_ << "\n"
           << manager_->StateName();
@@ -927,13 +846,13 @@ class RealVehicleNode {
               << " m (" << error.worst_obstacle << ")";
       }
     }
-    text.text = label.str();
-    array.markers.push_back(text);
-    marker_publisher_.publish(array);
+    scene_visualizer_.QueuePlanningStage(bounds_, label.str());
+    scene_visualizer_.Trigger();
   }
 
   void Tick(const ros::TimerEvent&) {
     if (g_shutdown_requested) {
+      record_closed_loop_history_ = false;
       PublishSafetyHold();
       logger_.Stop();
       ros::shutdown();
@@ -978,7 +897,11 @@ class RealVehicleNode {
     if (manager_->state() ==
         execution::RealVehicleExperimentManager::State::kReadyToPlan) {
       scene::SceneSnapshot frozen;
-      if (manager_->BeginPlanning(&frozen)) BeginPlanning(frozen);
+      if (manager_->BeginPlanning(&frozen)) {
+        closed_loop_history_.clear();
+        record_closed_loop_history_ = true;
+        BeginPlanning(frozen);
+      }
     }
     if (!valid) {
       ROS_WARN_THROTTLE(2.0,
@@ -1020,6 +943,7 @@ class RealVehicleNode {
   }
 
   void Finalize(bool success, const std::string& reason) {
+    record_closed_loop_history_ = false;
     if (terminal_written_) return;
     terminal_written_ = true;
     PublishSafetyHold();
@@ -1039,11 +963,12 @@ class RealVehicleNode {
   ros::NodeHandle private_;
   ros::Publisher trajectory_publisher_, object_publisher_, estop_publisher_;
   ros::Publisher direct_stop_publisher_;
-  ros::Publisher path_publisher_, marker_publisher_;
+  ros::Publisher path_publisher_;
   ros::Subscriber tracking_subscriber_, authorization_subscriber_;
   ros::Subscriber command_subscriber_;
   ros::Timer timer_;
   scene::MocapSceneProvider mocap_;
+  visualization::SceneVisualizer scene_visualizer_;
   execution::RealVehicleLogger logger_;
   std::unique_ptr<execution::RealVehicleExperimentManager> manager_;
   execution::RealVehicleExperimentManager::Configuration
@@ -1053,7 +978,7 @@ class RealVehicleNode {
   VehicleParameter vehicle_;
   be::TimingParameters timing_;
   std::array<double, 4> bounds_{{0.0, 2.5, 0.0, 4.5}};
-  scene::Pose2d goal_{1.1765, 4.375, -1.5707963267948966};
+  scene::Pose2d goal_{1.2500, 4.4385, -1.5707963267948966};
   std::string planner_ = "BRS";
   std::string frame_id_ = "map";
   std::string results_root_, scene_directory_, result_directory_;
@@ -1065,6 +990,7 @@ class RealVehicleNode {
   double time_limit_ = 10.0, motion_epsilon_ = 1e-4;
   double short_threshold_ = 0.01;
   bool authorized_ = false, task_started_ = false;
+  bool record_closed_loop_history_ = false;
   bool control_chain_enabled_ = false;
   bool require_chassis_driver_ = true;
   bool trajectory_published_ = false, terminal_written_ = false;

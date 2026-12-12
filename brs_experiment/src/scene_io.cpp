@@ -56,8 +56,8 @@ bool LoadScene(const std::string& file, Scene* scene, std::string* error) {
         std::abs(value.bounds[1] - 2.5) > 1e-12 ||
         std::abs(value.bounds[2]) > 1e-12 ||
         std::abs(value.bounds[3] - 4.5) > 1e-12 ||
-        std::abs(value.goal.x - 1.1765) > 1e-12 ||
-        std::abs(value.goal.y - 4.375) > 1e-12 ||
+        std::abs(value.goal.x - 1.2500) > 1e-12 ||
+        std::abs(value.goal.y - 4.4385) > 1e-12 ||
         std::abs(value.goal.yaw - kGoalYaw) > 1e-12)
       throw std::runtime_error("scene does not use the fixed bounds and goal");
     if (value.obstacles.size() != 5)
