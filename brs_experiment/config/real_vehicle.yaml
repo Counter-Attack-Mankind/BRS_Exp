@@ -1,0 +1,38 @@
+frame_id: map
+
+map: {x_min: 0.0, x_max: 2.5, y_min: 0.0, y_max: 4.5}
+goal: {x: 1.1765, y: 4.375, yaw: -1.5707963267948966}
+
+mocap:
+  vrpn_namespace: /vrpn_client_node
+  position_scale: 0.001
+  map_rotation: 0.0
+  map_translation_x: 0.0
+  map_translation_y: 0.0
+  vehicle_yaw_offset: 0.0
+  body_to_rear_axle_x: 0.0
+  body_to_rear_axle_y: 0.0
+  data_timeout: 0.25
+  geometry_retention: 2.0
+  obstacle_geometry_mode: rigid_body
+  obstacle_length: 0.17
+  obstacle_width: 0.17
+  obstacle_center_offset_x: 0.0
+  obstacle_center_offset_y: 0.0
+  obstacle_yaw_offset: 0.0
+  obstacle_padding: 0.0
+  minimum_obstacle_markers: 3
+  use_vehicle_rear_marker: true
+  allow_empty_obstacles: false
+
+experiment:
+  stationary_duration: 3.0
+  vehicle_stationary_position_threshold: 0.002
+  vehicle_stationary_yaw_threshold: 0.008726646259971648
+  obstacle_stationary_boundary_threshold: 0.002
+  frozen_vehicle_position_threshold: 0.003
+  frozen_vehicle_yaw_threshold: 0.008726646259971648
+  frozen_obstacle_boundary_threshold: 0.003
+  reproduction_position_threshold: 0.010
+  reproduction_yaw_threshold: 0.03490658503988659
+  reproduction_obstacle_boundary_threshold: 0.005

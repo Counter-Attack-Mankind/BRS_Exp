@@ -1,0 +1,934 @@
+#include <ros/ros.h>
+
+#include <geometry_msgs/Point.h>
+#include <nav_msgs/Path.h>
+#include <sandbox_msgs/AprilObject.h>
+#include <sandbox_msgs/ChassisCommand.h>
+#include <sandbox_msgs/TrackingStatus.h>
+#include <sandbox_msgs/Trajectory.h>
+#include <sandbox_msgs/TrajectoryPoint.h>
+#include <std_msgs/Bool.h>
+#include <visualization_msgs/MarkerArray.h>
+
+#include <pocket_planner/planner.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "brs_experiment/path_processing.hpp"
+#include "brs_experiment/scene_io.hpp"
+#include "brs_experiment/time_parameterization.hpp"
+#include "execution/real_vehicle_experiment_manager.h"
+#include "execution/real_vehicle_logger.h"
+#include "planning/hybrid_astar/vehicle_parameter.h"
+#include "scene/mocap_scene_provider.h"
+
+namespace fs = std::filesystem;
+namespace be = brs_experiment;
+using Json = nlohmann::json;
+
+namespace {
+
+constexpr std::size_t kRequiredObstacleCount = 5;
+
+double SecondsSince(const std::chrono::steady_clock::time_point& start) {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - start)
+      .count();
+}
+
+geometry_msgs::Quaternion Quaternion(double yaw) {
+  geometry_msgs::Quaternion result;
+  result.z = std::sin(0.5 * yaw);
+  result.w = std::cos(0.5 * yaw);
+  return result;
+}
+
+be::Scene ToStoredScene(const scene::SceneSnapshot& snapshot) {
+  be::Scene result;
+  result.task_id = snapshot.task_id;
+  result.frame_id = snapshot.frame_id;
+  result.bounds = snapshot.bounds;
+  result.start = {snapshot.start.x, snapshot.start.y, snapshot.start.yaw};
+  result.goal = {snapshot.goal.x, snapshot.goal.y, snapshot.goal.yaw};
+  for (const auto& obstacle : snapshot.obstacles) {
+    result.obstacles.push_back({obstacle.id, obstacle.x, obstacle.y,
+                                obstacle.yaw, obstacle.length,
+                                obstacle.width});
+  }
+  return result;
+}
+
+scene::SceneSnapshot FromStoredScene(const be::Scene& source) {
+  scene::SceneSnapshot result;
+  result.task_id = source.task_id;
+  result.frame_id = source.frame_id;
+  result.bounds = source.bounds;
+  result.start = {source.start.x, source.start.y, source.start.yaw};
+  result.goal = {source.goal.x, source.goal.y, source.goal.yaw};
+  for (const auto& obstacle : source.obstacles) {
+    result.obstacles.push_back({obstacle.id, obstacle.x, obstacle.y,
+                                obstacle.yaw, obstacle.length,
+                                obstacle.width});
+  }
+  return result;
+}
+
+Json Polygon(const scene::SceneObstacle& obstacle) {
+  Json vertices = Json::array();
+  for (const auto& point : obstacle.polygon().points())
+    vertices.push_back({point.x(), point.y()});
+  return vertices;
+}
+
+class RealVehicleNode {
+ public:
+  RealVehicleNode() : private_("~") {}
+
+  ~RealVehicleNode() {
+    shutting_down_ = true;
+    if (worker_.joinable()) worker_.join();
+    PublishSafetyHold();
+    logger_.Stop();
+    if (task_started_ && manager_ && !terminal_written_)
+      Finalize(false, "process_interrupted");
+  }
+
+  bool Initialize() {
+    if (!LoadConfiguration() || !PrepareProtocol()) return false;
+    manager_ = std::make_unique<execution::RealVehicleExperimentManager>(
+        manager_configuration_, planner_ == "HA", baseline_);
+
+    scene::SceneSnapshot static_scene;
+    static_scene.task_id = scene_id_;
+    static_scene.frame_id = frame_id_;
+    static_scene.bounds = bounds_;
+    static_scene.goal = goal_;
+    if (!mocap_.Initialize(private_, static_scene)) return false;
+
+    trajectory_publisher_ = private_.advertise<sandbox_msgs::Trajectory>(
+        "/traj", 1, true);
+    object_publisher_ = private_.advertise<sandbox_msgs::AprilObject>(
+        "/object", 10, false);
+    estop_publisher_ = private_.advertise<std_msgs::Bool>("/estop", 1, true);
+    path_publisher_ = private_.advertise<nav_msgs::Path>(
+        planner_ == "BRS" ? "/real_vehicle/reference_path/brs"
+                          : "/real_vehicle/reference_path/ha",
+        1, true);
+    marker_publisher_ = private_.advertise<visualization_msgs::MarkerArray>(
+        "/real_vehicle/markers", 1, true);
+    tracking_subscriber_ = private_.subscribe(
+        "/tracking_status", 10, &RealVehicleNode::TrackingStatusCallback,
+        this);
+    authorization_subscriber_ = private_.subscribe(
+        "/execution_enable", 1, &RealVehicleNode::AuthorizationCallback,
+        this);
+    command_subscriber_ = private_.subscribe(
+        "/chassis", 50, &RealVehicleNode::CommandCallback, this);
+    timer_ = private_.createTimer(ros::Duration(0.02),
+                                  &RealVehicleNode::Tick, this);
+    PublishEstop(true, true);
+    ROS_WARN("Scene %d %s real-vehicle experiment is SAFE-HOLD. Publish "
+             "std_msgs/Bool true once on /execution_enable only after the "
+             "scene is clear of people.", scene_id_, planner_.c_str());
+    return true;
+  }
+
+ private:
+  struct PlanningResult {
+    bool success = false;
+    std::string error;
+    Json request;
+    Json response;
+    be::ProcessedPath path;
+    std::vector<be::TrajectoryPoint> trajectory;
+    double planning_seconds = 0.0;
+    double timing_seconds = 0.0;
+  };
+
+  bool LoadConfiguration() {
+    private_.param("planner", planner_, std::string("BRS"));
+    std::transform(planner_.begin(), planner_.end(), planner_.begin(),
+                   [](unsigned char c) { return std::toupper(c); });
+    if (planner_ != "BRS" && planner_ != "HA") {
+      ROS_ERROR("Real-vehicle planner must be BRS or HA, got '%s'",
+                planner_.c_str());
+      return false;
+    }
+    private_.param("scene", scene_id_, 1);
+    if (scene_id_ <= 0) {
+      ROS_ERROR("Scene number must be positive");
+      return false;
+    }
+    private_.param("frame_id", frame_id_, std::string("map"));
+    if (!private_.getParam("map/x_min", bounds_[0]) ||
+        !private_.getParam("map/x_max", bounds_[1]) ||
+        !private_.getParam("map/y_min", bounds_[2]) ||
+        !private_.getParam("map/y_max", bounds_[3]) ||
+        !private_.getParam("goal/x", goal_.x) ||
+        !private_.getParam("goal/y", goal_.y) ||
+        !private_.getParam("goal/yaw", goal_.yaw)) {
+      ROS_ERROR("Missing real-vehicle bounds or fixed goal parameters");
+      return false;
+    }
+    if (std::abs(bounds_[0]) > 1e-12 ||
+        std::abs(bounds_[1] - 2.5) > 1e-12 ||
+        std::abs(bounds_[2]) > 1e-12 ||
+        std::abs(bounds_[3] - 4.5) > 1e-12 ||
+        std::abs(goal_.x - 1.1765) > 1e-12 ||
+        std::abs(goal_.y - 4.375) > 1e-12 ||
+        std::abs(goal_.yaw + 1.5707963267948966) > 1e-12) {
+      ROS_ERROR("The real-vehicle field and goal are fixed by the protocol");
+      return false;
+    }
+    auto require = [&](const char* name, double* value) {
+      if (private_.getParam(name, *value)) return true;
+      ROS_ERROR("Missing parameter %s", name);
+      return false;
+    };
+    if (!require("wheel_base", &vehicle_.wheel_base) ||
+        !require("front_hang", &vehicle_.front_hang) ||
+        !require("rear_hang", &vehicle_.rear_hang) ||
+        !require("width", &vehicle_.width)) return false;
+    vehicle_.GenerateDisc();
+    private_.param("vehicle/max_steering_angle", max_steering_, 0.3491);
+    private_.param("planning/sample_spacing", sample_spacing_, 0.01);
+    private_.param("planning/safety_margin", safety_margin_, 0.020);
+    private_.param("planning/collision_step", collision_step_, 0.005);
+    private_.param("planning/terminal_reverse_distance", terminal_reverse_,
+                   0.20);
+    private_.param("planning/time_limit", time_limit_, 10.0);
+    private_.param("processing/motion_epsilon", motion_epsilon_, 1e-4);
+    private_.param("processing/short_segment_threshold", short_threshold_,
+                   0.01);
+    private_.param("timing/max_forward_speed", timing_.max_forward_speed,
+                   0.25);
+    private_.param("timing/max_reverse_speed", timing_.max_reverse_speed,
+                   0.25);
+    private_.param("timing/max_acceleration", timing_.max_acceleration, 0.10);
+    private_.param("timing/max_deceleration", timing_.max_deceleration,
+                   0.10);
+    timing_.motion_epsilon = motion_epsilon_;
+    LoadManagerConfiguration();
+    private_.param("results_directory", results_root_, std::string());
+    if (results_root_.empty()) {
+      ROS_ERROR("results_directory must be configured");
+      return false;
+    }
+    return true;
+  }
+
+  void LoadManagerConfiguration() {
+    auto& c = manager_configuration_;
+    private_.param("experiment/stationary_duration", c.stationary_duration,
+                   c.stationary_duration);
+    private_.param("experiment/vehicle_stationary_position_threshold",
+                   c.vehicle_stationary_position_threshold,
+                   c.vehicle_stationary_position_threshold);
+    private_.param("experiment/vehicle_stationary_yaw_threshold",
+                   c.vehicle_stationary_yaw_threshold,
+                   c.vehicle_stationary_yaw_threshold);
+    private_.param("experiment/obstacle_stationary_boundary_threshold",
+                   c.obstacle_stationary_boundary_threshold,
+                   c.obstacle_stationary_boundary_threshold);
+    private_.param("experiment/frozen_vehicle_position_threshold",
+                   c.frozen_vehicle_position_threshold,
+                   c.frozen_vehicle_position_threshold);
+    private_.param("experiment/frozen_vehicle_yaw_threshold",
+                   c.frozen_vehicle_yaw_threshold,
+                   c.frozen_vehicle_yaw_threshold);
+    private_.param("experiment/frozen_obstacle_boundary_threshold",
+                   c.frozen_obstacle_boundary_threshold,
+                   c.frozen_obstacle_boundary_threshold);
+    private_.param("experiment/reproduction_position_threshold",
+                   c.reproduction_position_threshold,
+                   c.reproduction_position_threshold);
+    private_.param("experiment/reproduction_yaw_threshold",
+                   c.reproduction_yaw_threshold,
+                   c.reproduction_yaw_threshold);
+    private_.param("experiment/reproduction_obstacle_boundary_threshold",
+                   c.reproduction_obstacle_boundary_threshold,
+                   c.reproduction_obstacle_boundary_threshold);
+  }
+
+  bool PrepareProtocol() {
+    scene_directory_ =
+        (fs::path(results_root_) / "scene" / std::to_string(scene_id_)).string();
+    result_directory_ =
+        (fs::path(scene_directory_) / planner_).string();
+    const fs::path baseline_file = fs::path(scene_directory_) / "scene.yaml";
+    if (planner_ == "BRS") {
+      if (fs::exists(scene_directory_)) {
+        ROS_ERROR("Scene directory already exists and will not be overwritten: %s",
+                  scene_directory_.c_str());
+        return false;
+      }
+    } else {
+      if (!fs::is_regular_file(baseline_file) ||
+          !fs::is_regular_file(fs::path(scene_directory_) / "BRS" /
+                               "summary.json")) {
+        ROS_ERROR("HA requires scene.yaml and a completed BRS summary");
+        return false;
+      }
+      if (fs::exists(result_directory_)) {
+        ROS_ERROR("HA result directory already exists and will not be overwritten: %s",
+                  result_directory_.c_str());
+        return false;
+      }
+      try {
+        std::ifstream summary(fs::path(scene_directory_) / "BRS" /
+                              "summary.json");
+        Json value;
+        summary >> value;
+        if (!value.value("overall_experiment_success", false)) {
+          ROS_ERROR("HA refused because the paired BRS experiment is not successful");
+          return false;
+        }
+      } catch (const std::exception& exception) {
+        ROS_ERROR("Invalid BRS summary: %s", exception.what());
+        return false;
+      }
+      be::Scene stored;
+      std::string error;
+      if (!be::LoadScene(baseline_file.string(), &stored, &error)) {
+        ROS_ERROR("Cannot load paired scene: %s", error.c_str());
+        return false;
+      }
+      baseline_ = FromStoredScene(stored);
+      if (baseline_.obstacles.size() != kRequiredObstacleCount) {
+        ROS_ERROR("Paired scene must contain exactly five obstacles");
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Json MakeRequest(const scene::SceneSnapshot& snapshot) const {
+    Json obstacles = Json::array();
+    for (const auto& obstacle : snapshot.obstacles)
+      obstacles.push_back(Polygon(obstacle));
+    return {
+        {"schema_version", 1},
+        {"frame_id", snapshot.frame_id},
+        {"workspace", {{snapshot.bounds[0], snapshot.bounds[2]},
+                       {snapshot.bounds[1], snapshot.bounds[2]},
+                       {snapshot.bounds[1], snapshot.bounds[3]},
+                       {snapshot.bounds[0], snapshot.bounds[3]}}},
+        {"obstacles", obstacles},
+        {"start", {snapshot.start.x, snapshot.start.y, snapshot.start.yaw}},
+        {"goal", {snapshot.goal.x, snapshot.goal.y, snapshot.goal.yaw}},
+        {"vehicle", {{"wheelbase", vehicle_.wheel_base},
+                     {"front_from_rear_axle",
+                      vehicle_.wheel_base + vehicle_.front_hang},
+                     {"rear_from_rear_axle", vehicle_.rear_hang},
+                     {"width", vehicle_.width},
+                     {"max_steering_angle", max_steering_}}},
+        {"planning", {{"sample_spacing", sample_spacing_},
+                      {"safety_margin", safety_margin_},
+                      {"collision_step", collision_step_},
+                      {"terminal_reverse_distance", terminal_reverse_},
+                      {"time_limit", time_limit_}}}};
+  }
+
+  PlanningResult Plan(const scene::SceneSnapshot& snapshot) const {
+    PlanningResult result;
+    result.request = MakeRequest(snapshot);
+    const auto planning_start = std::chrono::steady_clock::now();
+    try {
+      result.response = pocket_planner::plan(result.request, planner_);
+    } catch (const std::exception& exception) {
+      result.response = {{"success", false}, {"status", "exception"},
+                         {"message", exception.what()}};
+    }
+    result.planning_seconds = SecondsSince(planning_start);
+    result.success = result.response.value("success", false);
+    if (result.success) {
+      result.success = be::ProcessPlannerPath(
+          result.response, motion_epsilon_, short_threshold_, &result.path,
+          &result.error);
+    }
+    if (result.success) {
+      const auto timing_start = std::chrono::steady_clock::now();
+      result.success = be::ParameterizeByArcLength(
+          result.path, timing_, &result.trajectory, &result.error);
+      result.timing_seconds = SecondsSince(timing_start);
+    }
+    if (!result.success && result.error.empty()) {
+      result.error = result.response.value(
+          "message", result.response.value("status", "planning_failed"));
+    }
+    return result;
+  }
+
+  bool CreateTaskFiles(const scene::SceneSnapshot& snapshot,
+                       std::string* error) {
+    try {
+      fs::create_directories(scene_directory_);
+      if (fs::exists(result_directory_)) {
+        *error = "result directory already exists";
+        return false;
+      }
+      fs::create_directory(result_directory_);
+      if (planner_ == "BRS") {
+        if (!be::SaveScene((fs::path(scene_directory_) / "scene.yaml").string(),
+                           ToStoredScene(snapshot), error)) return false;
+      }
+      if (!be::SaveScene((fs::path(result_directory_) /
+                          "scene_actual.yaml").string(),
+                         ToStoredScene(snapshot), error)) return false;
+      if (planner_ == "HA") SaveReproductionError();
+      WriteSummary(false, "planning_started");
+      std::ofstream events(fs::path(result_directory_) / "events.log");
+      events << std::setprecision(17) << ros::Time::now().toSec()
+             << " planning_triggered scene=" << scene_id_
+             << " planner=" << planner_ << '\n';
+      return true;
+    } catch (const std::exception& exception) {
+      *error = exception.what();
+      return false;
+    }
+  }
+
+  void SaveReproductionError() const {
+    const auto& value = manager_->reproduction_error();
+    std::ofstream out(fs::path(result_directory_) / "reproduction_error.yaml");
+    out << std::setprecision(17)
+        << "position_error: " << value.position << '\n'
+        << "position_threshold: "
+        << manager_configuration_.reproduction_position_threshold << '\n'
+        << "yaw_error: " << value.yaw << '\n'
+        << "yaw_threshold: "
+        << manager_configuration_.reproduction_yaw_threshold << '\n'
+        << "obstacle_boundary_error: " << value.obstacle_boundary << '\n'
+        << "obstacle_boundary_threshold: "
+        << manager_configuration_.reproduction_obstacle_boundary_threshold
+        << '\n' << "worst_obstacle: " << value.worst_obstacle << '\n';
+  }
+
+  void SavePlanningResult(const PlanningResult& result) const {
+    std::ofstream(fs::path(result_directory_) / "request.json")
+        << std::setw(2) << result.request << '\n';
+    std::ofstream(fs::path(result_directory_) / "raw_planner_response.json")
+        << std::setw(2) << result.response << '\n';
+    std::ofstream path(fs::path(result_directory_) / "processed_path.csv");
+    path << "s,x,y,yaw,kappa,direction\n" << std::setprecision(17);
+    for (const auto& point : result.path.points)
+      path << point.s << ',' << point.x << ',' << point.y << ',' << point.yaw
+           << ',' << point.kappa << ',' << point.direction << '\n';
+    std::ofstream events(fs::path(result_directory_) / "path_events.csv");
+    events << "s,x,y,yaw,before,after,kappa_before,kappa_after,type,retained,note\n"
+           << std::setprecision(17);
+    for (const auto& event : result.path.events)
+      events << event.s << ',' << event.x << ',' << event.y << ',' << event.yaw
+             << ',' << event.before << ',' << event.after << ','
+             << event.kappa_before << ',' << event.kappa_after << ','
+             << event.type << ',' << event.retained << ',' << event.note << '\n';
+    std::ofstream trajectory(fs::path(result_directory_) / "open_loop.csv");
+    trajectory << "time,x,y,yaw,velocity,acceleration,gear\n"
+               << std::setprecision(17);
+    for (const auto& point : result.trajectory)
+      trajectory << point.time << ',' << point.x << ',' << point.y << ','
+                 << point.yaw << ',' << point.velocity << ','
+                 << point.acceleration << ',' << point.gear << '\n';
+  }
+
+  sandbox_msgs::Trajectory MakeTrajectory(
+      const PlanningResult& result) const {
+    sandbox_msgs::Trajectory message;
+    message.header.stamp = ros::Time::now();
+    message.header.frame_id = frame_id_;
+    message.target = vehicle_id_;
+    message.task_id = static_cast<std::uint32_t>(scene_id_);
+    message.result_directory = result_directory_;
+    message.obstacle_count = static_cast<int>(kRequiredObstacleCount);
+    for (std::size_t i = 0; i < result.trajectory.size(); ++i) {
+      const auto& source = result.trajectory[i];
+      sandbox_msgs::TrajectoryPoint point;
+      point.time = source.time;
+      point.x = source.x;
+      point.y = source.y;
+      point.yaw = source.yaw;
+      point.velocity = source.velocity;
+      point.acceleration = source.acceleration;
+      const int gear = i + 1 < result.trajectory.size()
+          ? source.gear : result.trajectory[i - 1].gear;
+      point.gear = gear > 0 ? 1 : -1;
+      message.points.push_back(point);
+    }
+    return message;
+  }
+
+  void PublishPath(const PlanningResult& result) {
+    nav_msgs::Path path;
+    path.header.frame_id = frame_id_;
+    path.header.stamp = ros::Time::now();
+    for (const auto& point : result.path.points) {
+      geometry_msgs::PoseStamped pose;
+      pose.header = path.header;
+      pose.pose.position.x = point.x;
+      pose.pose.position.y = point.y;
+      pose.pose.orientation = Quaternion(point.yaw);
+      path.poses.push_back(pose);
+    }
+    path_publisher_.publish(path);
+  }
+
+  void BeginPlanning(const scene::SceneSnapshot& snapshot) {
+    std::string error;
+    if (!CreateTaskFiles(snapshot, &error)) {
+      manager_->Fail("result_setup_failed:" + error);
+      Finalize(false, manager_->failure_reason());
+      return;
+    }
+    task_started_ = true;
+    vehicle_id_ = last_status_.vehicle_id;
+    if (!logger_.Start(result_directory_, scene_id_, vehicle_id_, &error)) {
+      manager_->Fail("logger_start_failed:" + error);
+      Finalize(false, manager_->failure_reason());
+      return;
+    }
+    planning_started_at_ = ros::Time::now();
+    worker_ = std::thread([this, snapshot]() {
+      auto result = std::make_shared<PlanningResult>(Plan(snapshot));
+      std::lock_guard<std::mutex> lock(completion_mutex_);
+      completed_ = std::move(result);
+    });
+  }
+
+  void HandlePlanningCompletion() {
+    std::shared_ptr<PlanningResult> result;
+    {
+      std::lock_guard<std::mutex> lock(completion_mutex_);
+      result.swap(completed_);
+    }
+    if (!result) return;
+    if (worker_.joinable()) worker_.join();
+    SavePlanningResult(*result);
+    planning_seconds_ = result->planning_seconds;
+    timing_seconds_ = result->timing_seconds;
+    planning_success_ = result->response.value("success", false);
+    trajectory_generation_success_ = result->success;
+    reference_duration_ = result->trajectory.empty()
+        ? 0.0 : result->trajectory.back().time;
+    if (manager_->state() !=
+        execution::RealVehicleExperimentManager::State::kPlanning) return;
+    if (!result->success) {
+      manager_->PlanningFinished(false, false, result->error);
+      Finalize(false, result->error);
+      return;
+    }
+    if (!authorized_) {
+      manager_->PlanningFinished(false, false,
+                                 "authorization_revoked_during_planning");
+      Finalize(false, manager_->failure_reason());
+      return;
+    }
+    const sandbox_msgs::Trajectory trajectory = MakeTrajectory(*result);
+    PublishPath(*result);
+    trajectory_publisher_.publish(trajectory);
+    trajectory_published_ = true;
+    manager_->PlanningFinished(true, true);
+    tracking_started_at_ = ros::Time::now();
+    PublishEstop(false, true);
+    AppendEvent("trajectory_published_once");
+  }
+
+  void AuthorizationCallback(const std_msgs::Bool::ConstPtr& message) {
+    const bool next = message && message->data;
+    if (next && !authorized_) {
+      authorized_ = true;
+      ROS_WARN("Execution authorized for this launch; authorization cannot "
+               "trigger another task.");
+      AppendEvent("execution_authorized");
+    } else if (!next && authorized_) {
+      authorized_ = false;
+      if (manager_->state() ==
+              execution::RealVehicleExperimentManager::State::kPlanning ||
+          manager_->state() ==
+              execution::RealVehicleExperimentManager::State::kTracking) {
+        manager_->Fail("execution_authorization_revoked");
+        PublishSafetyHold();
+        Finalize(false, manager_->failure_reason());
+      }
+    }
+  }
+
+  void TrackingStatusCallback(
+      const sandbox_msgs::TrackingStatus::ConstPtr& message) {
+    if (!message || message->task_id != static_cast<std::uint32_t>(scene_id_) ||
+        message->vehicle_id != vehicle_id_ ||
+        message->result_directory != result_directory_) {
+      ROS_WARN_THROTTLE(1.0, "Ignored stale/mismatched tracking status");
+      return;
+    }
+    if (manager_->state() !=
+        execution::RealVehicleExperimentManager::State::kTracking) return;
+    if (message->status == sandbox_msgs::TrackingStatus::STARTED) {
+      tracking_started_at_ = ros::Time::now();
+      mocap_tracking_start_ = last_status_.vehicle_stamp;
+      AppendEvent("tracking_started:" + message->reason);
+    } else if (message->status == sandbox_msgs::TrackingStatus::FAILED) {
+      manager_->TrackingFailed("tracking_failed:" + message->reason);
+      PublishSafetyHold();
+      Finalize(false, manager_->failure_reason());
+    } else if (message->status == sandbox_msgs::TrackingStatus::REACHED) {
+      mocap_tracking_end_ = last_status_.vehicle_stamp;
+      manager_->TrackingSucceeded();
+      PublishSafetyHold();
+      Finalize(true, message->reason);
+    } else {
+      AppendEvent("tracking_status:" + message->reason);
+    }
+  }
+
+  void CommandCallback(const sandbox_msgs::ChassisCommand::ConstPtr& message) {
+    if (message && task_started_)
+      logger_.LogCommand(ros::Time::now().toSec(), *message);
+  }
+
+  void PublishEstop(bool active, bool force = false) {
+    if (!estop_publisher_) return;
+    if (!force && estop_published_ && estop_active_ == active) return;
+    std_msgs::Bool message;
+    message.data = active;
+    estop_publisher_.publish(message);
+    estop_active_ = active;
+    estop_published_ = true;
+  }
+
+  void PublishSafetyHold() { PublishEstop(true, true); }
+
+  void PublishObjects(const scene::SceneSnapshot& snapshot,
+                      const scene::MocapSceneProvider::Status& status) {
+    if (status.vehicle_fresh && status.vehicle_id >= 0) {
+      sandbox_msgs::AprilObject vehicle;
+      vehicle.header.stamp = ros::Time::now();
+      vehicle.header.frame_id = frame_id_;
+      vehicle.type = sandbox_msgs::AprilObject::VEHICLE;
+      vehicle.id = status.vehicle_id;
+      vehicle.x = snapshot.start.x;
+      vehicle.y = snapshot.start.y;
+      vehicle.yaw = snapshot.start.yaw;
+      object_publisher_.publish(vehicle);
+    }
+    for (const auto& obstacle : snapshot.obstacles) {
+      sandbox_msgs::AprilObject object;
+      object.header.stamp = ros::Time::now();
+      object.header.frame_id = frame_id_;
+      object.type = sandbox_msgs::AprilObject::OBSTACLE;
+      try {
+        object.id = std::stoi(obstacle.id.substr(obstacle.id.find_last_of('_') + 1));
+      } catch (...) {
+        object.id = 0;
+      }
+      object.x = obstacle.x;
+      object.y = obstacle.y;
+      object.yaw = obstacle.yaw;
+      for (const auto& point : obstacle.polygon().points()) {
+        geometry_msgs::Point32 output;
+        output.x = point.x();
+        output.y = point.y();
+        object.polygon.points.push_back(output);
+      }
+      object_publisher_.publish(object);
+    }
+  }
+
+  visualization_msgs::Marker FootprintMarker(
+      const scene::Pose2d& pose, int id, const std::string& name,
+      float red, float green, float blue, float alpha) const {
+    visualization_msgs::Marker marker;
+    marker.header.frame_id = frame_id_;
+    marker.header.stamp = ros::Time::now();
+    marker.ns = name;
+    marker.id = id;
+    marker.type = visualization_msgs::Marker::LINE_STRIP;
+    marker.action = visualization_msgs::Marker::ADD;
+    marker.scale.x = 0.012;
+    marker.color.r = red;
+    marker.color.g = green;
+    marker.color.b = blue;
+    marker.color.a = alpha;
+    const double front = vehicle_.wheel_base + vehicle_.front_hang;
+    const double rear = -vehicle_.rear_hang;
+    const double half_width = 0.5 * vehicle_.width;
+    for (const auto& p : std::vector<std::pair<double, double>>{
+             {rear, -half_width}, {front, -half_width},
+             {front, half_width}, {rear, half_width},
+             {rear, -half_width}}) {
+      geometry_msgs::Point point;
+      point.x = pose.x + std::cos(pose.yaw) * p.first -
+                std::sin(pose.yaw) * p.second;
+      point.y = pose.y + std::sin(pose.yaw) * p.first +
+                std::cos(pose.yaw) * p.second;
+      marker.points.push_back(point);
+    }
+    return marker;
+  }
+
+  visualization_msgs::Marker GhostFootprintMarker(
+      const scene::Pose2d& pose) const {
+    auto marker = FootprintMarker(pose, 2, "brs_start_ghost",
+                                  0.15f, 0.45f, 1.0f, 0.55f);
+    const auto corners = marker.points;
+    marker.type = visualization_msgs::Marker::LINE_LIST;
+    marker.points.clear();
+    constexpr int kDashesPerEdge = 8;
+    for (std::size_t edge = 0; edge + 1 < corners.size(); ++edge) {
+      for (int dash = 0; dash < kDashesPerEdge; dash += 2) {
+        for (int endpoint : {dash, dash + 1}) {
+          const double ratio = static_cast<double>(endpoint) /
+                               kDashesPerEdge;
+          geometry_msgs::Point point;
+          point.x = corners[edge].x +
+                    ratio * (corners[edge + 1].x - corners[edge].x);
+          point.y = corners[edge].y +
+                    ratio * (corners[edge + 1].y - corners[edge].y);
+          marker.points.push_back(point);
+        }
+      }
+    }
+    return marker;
+  }
+
+  visualization_msgs::Marker PolygonMarker(
+      const std::vector<common::math::Vec2d>& points, int id,
+      const std::string& name, float red, float green, float blue,
+      float alpha) const {
+    visualization_msgs::Marker marker;
+    marker.header.frame_id = frame_id_;
+    marker.header.stamp = ros::Time::now();
+    marker.ns = name;
+    marker.id = id;
+    marker.type = visualization_msgs::Marker::LINE_STRIP;
+    marker.action = visualization_msgs::Marker::ADD;
+    marker.scale.x = 0.010;
+    marker.color.r = red;
+    marker.color.g = green;
+    marker.color.b = blue;
+    marker.color.a = alpha;
+    for (const auto& source : points) {
+      geometry_msgs::Point point;
+      point.x = source.x();
+      point.y = source.y();
+      marker.points.push_back(point);
+    }
+    if (!marker.points.empty()) marker.points.push_back(marker.points.front());
+    return marker;
+  }
+
+  void PublishVisualization(const scene::SceneSnapshot& snapshot,
+                            double now) {
+    visualization_msgs::MarkerArray array;
+    visualization_msgs::Marker clear;
+    clear.action = visualization_msgs::Marker::DELETEALL;
+    array.markers.push_back(clear);
+    array.markers.push_back(FootprintMarker(snapshot.start, 1,
+        "current_vehicle", 0.95f, 0.95f, 0.95f, 1.0f));
+    if (planner_ == "HA") {
+      array.markers.push_back(GhostFootprintMarker(baseline_.start));
+    }
+    array.markers.push_back(PolygonMarker(
+        {{bounds_[0], bounds_[2]}, {bounds_[1], bounds_[2]},
+         {bounds_[1], bounds_[3]}, {bounds_[0], bounds_[3]}},
+        3, "field_boundary", 0.65f, 0.65f, 0.65f, 1.0f));
+    int obstacle_marker_id = 100;
+    for (const auto& obstacle : snapshot.obstacles) {
+      array.markers.push_back(PolygonMarker(
+          obstacle.polygon().points(), obstacle_marker_id++, "obstacles",
+          0.95f, 0.75f, 0.15f, 1.0f));
+    }
+    array.markers.push_back(FootprintMarker(
+        goal_, 4, "fixed_goal", 0.65f, 0.25f, 0.80f, 0.9f));
+    visualization_msgs::Marker text;
+    text.header.frame_id = frame_id_;
+    text.header.stamp = ros::Time::now();
+    text.ns = "experiment_status";
+    text.id = 10;
+    text.type = visualization_msgs::Marker::TEXT_VIEW_FACING;
+    text.action = visualization_msgs::Marker::ADD;
+    text.pose.position.x = bounds_[0] + 0.05;
+    text.pose.position.y = bounds_[3] - 0.10;
+    text.pose.position.z = 0.18;
+    text.scale.z = 0.10;
+    text.color.r = 1.0;
+    text.color.g = 1.0;
+    text.color.b = 1.0;
+    text.color.a = 1.0;
+    std::ostringstream label;
+    label << "Scene " << scene_id_ << " | " << planner_ << "\n"
+          << manager_->StateName();
+    if (manager_->state() ==
+        execution::RealVehicleExperimentManager::State::kWaitingForStationary)
+      label << "  " << std::fixed << std::setprecision(1)
+            << manager_->stationary_remaining(now) << " s";
+    if (planner_ == "HA") {
+      const auto& error = manager_->reproduction_error();
+      label << "\npos " << std::fixed << std::setprecision(3)
+            << error.position << "/"
+            << manager_configuration_.reproduction_position_threshold
+            << " m  yaw " << std::setprecision(2)
+            << error.yaw * 180.0 / M_PI << "/"
+            << manager_configuration_.reproduction_yaw_threshold * 180.0 /
+                   M_PI
+            << " deg\nobs " << std::setprecision(3)
+            << error.obstacle_boundary << "/"
+            << manager_configuration_.reproduction_obstacle_boundary_threshold
+            << " m (" << error.worst_obstacle << ")";
+    }
+    text.text = label.str();
+    array.markers.push_back(text);
+    marker_publisher_.publish(array);
+  }
+
+  void Tick(const ros::TimerEvent&) {
+    scene::SceneSnapshot snapshot;
+    scene::MocapSceneProvider::Status status;
+    mocap_.Snapshot(&snapshot, &status);
+    last_status_ = status;
+    snapshot.task_id = scene_id_;
+    snapshot.frame_id = frame_id_;
+    snapshot.bounds = bounds_;
+    snapshot.goal = goal_;
+    const bool valid = status.ready &&
+                       status.obstacle_count == kRequiredObstacleCount &&
+                       snapshot.obstacles.size() == kRequiredObstacleCount;
+    PublishObjects(snapshot, status);
+    const double now = ros::Time::now().toSec();
+    manager_->Observe(snapshot, valid, authorized_, now);
+    // A completed worker result is intentionally consumed only after the
+    // newest mocap sample has revalidated the frozen planning scene.
+    HandlePlanningCompletion();
+    PublishVisualization(snapshot, now);
+    if (task_started_ && status.vehicle_fresh)
+      logger_.LogPose(status.vehicle_stamp > 0.0 ? status.vehicle_stamp : now,
+                      snapshot.start);
+    if (manager_->state() ==
+            execution::RealVehicleExperimentManager::State::kFailed &&
+        !terminal_written_) {
+      PublishSafetyHold();
+      Finalize(false, manager_->failure_reason());
+    }
+    if (manager_->state() ==
+        execution::RealVehicleExperimentManager::State::kReadyToPlan) {
+      scene::SceneSnapshot frozen;
+      if (manager_->BeginPlanning(&frozen)) BeginPlanning(frozen);
+    }
+    if (!valid) {
+      ROS_WARN_THROTTLE(2.0,
+          "Mocap not ready: %s (need exactly five fresh obstacles; found %zu)",
+          status.message.c_str(), status.obstacle_count);
+    }
+  }
+
+  void AppendEvent(const std::string& value) const {
+    if (result_directory_.empty() || !fs::exists(result_directory_)) return;
+    std::ofstream out(fs::path(result_directory_) / "events.log",
+                      std::ios::app);
+    out << std::setprecision(17) << ros::Time::now().toSec() << ' ' << value
+        << '\n';
+  }
+
+  void WriteSummary(bool success, const std::string& reason) const {
+    if (result_directory_.empty() || !fs::exists(result_directory_)) return;
+    Json summary = {
+        {"scene", scene_id_},
+        {"planner", planner_},
+        {"planning_triggered", manager_ && manager_->planning_triggered()},
+        {"trajectory_published", trajectory_published_},
+        {"planning_success", planning_success_},
+        {"trajectory_generation_success", trajectory_generation_success_},
+        {"tracking_success", success},
+        {"overall_experiment_success", success},
+        {"terminal_reason", reason},
+        {"planning_seconds", planning_seconds_},
+        {"time_parameterization_seconds", timing_seconds_},
+        {"reference_duration_seconds", reference_duration_},
+        {"tracking_execution_seconds",
+         tracking_started_at_.isZero()
+             ? 0.0 : (ros::Time::now() - tracking_started_at_).toSec()},
+        {"mocap_tracking_start", mocap_tracking_start_},
+        {"mocap_tracking_end", mocap_tracking_end_}};
+    std::ofstream(fs::path(result_directory_) / "summary.json")
+        << std::setw(2) << summary << '\n';
+  }
+
+  void Finalize(bool success, const std::string& reason) {
+    if (terminal_written_) return;
+    terminal_written_ = true;
+    PublishSafetyHold();
+    logger_.Stop();
+    AppendEvent(std::string("terminal success=") +
+                (success ? "true " : "false ") + reason);
+    WriteSummary(success, reason);
+    if (success) {
+      ROS_INFO("Scene %d %s terminal: %s. Restart is required for another run.",
+               scene_id_, planner_.c_str(), reason.c_str());
+    } else {
+      ROS_ERROR("Scene %d %s terminal: %s. Restart is required for another run.",
+                scene_id_, planner_.c_str(), reason.c_str());
+    }
+  }
+
+  ros::NodeHandle private_;
+  ros::Publisher trajectory_publisher_, object_publisher_, estop_publisher_;
+  ros::Publisher path_publisher_, marker_publisher_;
+  ros::Subscriber tracking_subscriber_, authorization_subscriber_;
+  ros::Subscriber command_subscriber_;
+  ros::Timer timer_;
+  scene::MocapSceneProvider mocap_;
+  execution::RealVehicleLogger logger_;
+  std::unique_ptr<execution::RealVehicleExperimentManager> manager_;
+  execution::RealVehicleExperimentManager::Configuration
+      manager_configuration_;
+  scene::MocapSceneProvider::Status last_status_;
+  scene::SceneSnapshot baseline_;
+  VehicleParameter vehicle_;
+  be::TimingParameters timing_;
+  std::array<double, 4> bounds_{{0.0, 2.5, 0.0, 4.5}};
+  scene::Pose2d goal_{1.1765, 4.375, -1.5707963267948966};
+  std::string planner_ = "BRS";
+  std::string frame_id_ = "map";
+  std::string results_root_, scene_directory_, result_directory_;
+  int scene_id_ = 1;
+  int vehicle_id_ = -1;
+  double max_steering_ = 0.3491;
+  double sample_spacing_ = 0.01, safety_margin_ = 0.020;
+  double collision_step_ = 0.005, terminal_reverse_ = 0.20;
+  double time_limit_ = 10.0, motion_epsilon_ = 1e-4;
+  double short_threshold_ = 0.01;
+  bool authorized_ = false, task_started_ = false;
+  bool trajectory_published_ = false, terminal_written_ = false;
+  bool estop_active_ = true, estop_published_ = false;
+  std::atomic<bool> shutting_down_{false};
+  ros::Time planning_started_at_, tracking_started_at_;
+  double planning_seconds_ = 0.0, timing_seconds_ = 0.0;
+  double reference_duration_ = 0.0;
+  double mocap_tracking_start_ = 0.0, mocap_tracking_end_ = 0.0;
+  bool planning_success_ = false, trajectory_generation_success_ = false;
+  std::thread worker_;
+  std::mutex completion_mutex_;
+  std::shared_ptr<PlanningResult> completed_;
+};
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  ros::init(argc, argv, "brs_real_vehicle");
+  RealVehicleNode node;
+  if (!node.Initialize()) return 1;
+  ros::spin();
+  return 0;
+}

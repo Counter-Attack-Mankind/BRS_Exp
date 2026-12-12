@@ -10,7 +10,7 @@ find_package(Qt5 REQUIRED COMPONENTS Widgets)
 find_package(catkin REQUIRED COMPONENTS
   brs_experiment_msgs geometry_msgs interactive_markers message_generation
   nav_msgs pluginlib pocket_planner_core roscpp rviz std_msgs std_srvs
-  tf2 tf2_geometry_msgs visualization_msgs)
+  sandbox_msgs tf2 tf2_geometry_msgs visualization_msgs)
 add_service_files(FILES SetObjectPose.srv)
 generate_messages()
 catkin_package(
@@ -21,7 +21,8 @@ catkin_package(
             trajectory_playback_visualizer
   CATKIN_DEPENDS brs_experiment_msgs geometry_msgs interactive_markers
                  message_runtime nav_msgs pluginlib pocket_planner_core roscpp
-                 rviz std_msgs tf2 tf2_geometry_msgs visualization_msgs)
+                 rviz sandbox_msgs std_msgs tf2 tf2_geometry_msgs
+                 visualization_msgs)
 include_directories(include include/common/math ${catkin_INCLUDE_DIRS})
 
 add_library(common_math
@@ -30,7 +31,8 @@ add_library(common_math
 add_library(common_util common/util/color.cc)
 target_link_libraries(common_util common_math)
 add_library(scene_core scene/scenario_manager.cpp scene/scene_snapshot.cpp
-  scene/scene_storage.cpp scene/scene_recorder.cpp)
+  scene/scene_storage.cpp scene/scene_recorder.cpp
+  scene/mocap_scene_provider.cpp)
 target_link_libraries(scene_core common_math yaml-cpp ${catkin_LIBRARIES})
 
 add_library(visualization_plot visualize/visualization_plot.cpp)
@@ -75,13 +77,26 @@ add_executable(experiment_node src/experiment_node.cpp)
 target_link_libraries(experiment_node brs_experiment_common yaml-cpp ${catkin_LIBRARIES})
 add_dependencies(experiment_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
 
+add_library(real_vehicle_execution
+  execution/real_vehicle_experiment_manager.cpp
+  execution/real_vehicle_logger.cpp)
+target_link_libraries(real_vehicle_execution scene_core common_math
+  ${catkin_LIBRARIES})
+add_dependencies(real_vehicle_execution ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS})
+add_executable(real_vehicle_node src/real_vehicle_node.cpp)
+target_link_libraries(real_vehicle_node brs_experiment_common
+  real_vehicle_execution scene_core yaml-cpp ${catkin_LIBRARIES})
+add_dependencies(real_vehicle_node ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS})
+
 catkin_install_python(PROGRAMS scene/scripts/keyboard_editor.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 install(TARGETS brs_experiment_common common_math common_util scene_core
   visualization_plot scene_visualizer trajectory_player footprint_visualizer
   body_history_visualizer swept_area_visualizer trajectory_playback_visualizer
   locked_top_down_ortho_view_controller simulation_node planning_node
-  scene_recorder_node experiment_node
+  scene_recorder_node experiment_node real_vehicle_execution real_vehicle_node
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})

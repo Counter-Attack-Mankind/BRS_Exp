@@ -1,0 +1,72 @@
+<launch>
+  <arg name="planner" default="BRS"/>
+  <arg name="scene" default="1"/>
+  <arg name="server" default="10.1.1.198"/>
+  <arg name="port" default="3883"/>
+  <!-- Starts the already-initialized control chain. Motion still requires a
+       one-shot std_msgs/Bool authorization on /execution_enable. -->
+  <arg name="enable_execution" default="true"/>
+  <arg name="launch_rviz" default="true"/>
+  <arg name="launch_vrpn" default="true"/>
+  <arg name="launch_chassis" default="true"/>
+  <arg name="serial_port" default="/dev/ttyUSB0"/>
+  <arg name="results_root" default="$(find brs_experiment)/results"/>
+
+  <node if="$(arg launch_vrpn)" pkg="vrpn_client_ros"
+        type="vrpn_client_node" name="vrpn_client_node" output="screen"
+        required="true">
+    <param name="server" value="$(arg server)"/>
+    <param name="port" value="$(arg port)"/>
+    <param name="update_frequency" value="100.0"/>
+    <param name="refresh_tracker_frequency" value="1.0"/>
+    <param name="frame_id" value="world"/>
+    <param name="use_server_time" value="false"/>
+    <param name="broadcast_tf" value="false"/>
+  </node>
+
+  <node pkg="brs_experiment" type="real_vehicle_node"
+        name="brs_real_vehicle" output="screen" required="true">
+    <rosparam command="load"
+              file="$(find brs_experiment)/config/real_vehicle.yaml"/>
+    <rosparam command="load"
+              file="$(find brs_experiment)/config/planner.yaml"/>
+    <param name="planner" value="$(arg planner)"/>
+    <param name="scene" value="$(arg scene)"/>
+    <param name="results_directory" value="$(arg results_root)"/>
+  </node>
+
+  <group if="$(arg enable_execution)">
+    <rosparam command="load"
+              file="$(find chassis)/config/vehicle_chassis_gains.yaml"/>
+    <rosparam command="load"
+              file="$(find pure_pursuit)/config/vehicle_controller_gains.yaml"/>
+    <node pkg="pure_pursuit" type="pure_pursuit_node"
+          name="pure_pursuit_real_vehicle" output="screen" required="true">
+      <remap from="/chassis" to="/chassis_raw"/>
+      <rosparam command="load"
+                file="$(find pure_pursuit)/config/pure_pursuit.yaml"/>
+      <param name="trajectory_topic" value="/traj"/>
+      <param name="auto_target" value="true"/>
+      <param name="object_position_scale" value="1.0"/>
+      <param name="localization_timeout" value="0.25"/>
+      <param name="execution_enabled" value="true"/>
+      <param name="require_stop_at_cusp" value="true"/>
+      <param name="cusp_stop_speed" value="0.02"/>
+      <param name="require_velocity_for_reached" value="true"/>
+      <param name="final_stop_speed" value="0.02"/>
+      <param name="visualization_frame" value="map"/>
+      <param name="debug_log_enable" value="true"/>
+    </node>
+    <node pkg="chassis" type="chassis_command_guard_node"
+          name="chassis_command_guard" output="screen" required="true">
+      <param name="command_timeout" value="0.30"/>
+    </node>
+    <node if="$(arg launch_chassis)" pkg="chassis" type="chassis_node"
+          name="chassis" output="screen" required="true">
+      <param name="serial_port" value="$(arg serial_port)"/>
+    </node>
+  </group>
+
+  <node if="$(arg launch_rviz)" pkg="rviz" type="rviz" name="rviz"
+        args="-d $(find brs_experiment)/rviz/real_vehicle.rviz"/>
+</launch>

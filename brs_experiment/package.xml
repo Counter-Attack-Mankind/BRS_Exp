@@ -15,6 +15,7 @@
   <depend>pocket_planner_core</depend>
   <depend>roscpp</depend>
   <depend>rviz</depend>
+  <depend>sandbox_msgs</depend>
   <depend>std_msgs</depend>
   <depend>std_srvs</depend>
   <depend>visualization_msgs</depend>
@@ -23,6 +24,7 @@
   <depend>yaml-cpp</depend>
   <exec_depend>message_runtime</exec_depend>
   <exec_depend>rospy</exec_depend>
+  <exec_depend>vrpn_client_ros</exec_depend>
   <export>
     <rviz plugin="${prefix}/rviz_plugin_description.xml"/>
   </export>

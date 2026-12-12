@@ -58,7 +58,7 @@ struct TrajectoryPoint {
 };
 struct TimingParameters {
   double max_forward_speed = 0.25;
-  double max_reverse_speed = 0.20;
+  double max_reverse_speed = 0.25;
   double max_acceleration = 0.10;
   double max_deceleration = 0.10;
   double motion_epsilon = 1e-4;

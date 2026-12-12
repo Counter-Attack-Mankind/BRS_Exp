@@ -11,7 +11,6 @@ class TextAreaOverlayElement;
 
 namespace brs_experiment {
 class PlannerOverlayDisplay : public rviz::Display {
-  Q_OBJECT
  public:
   PlannerOverlayDisplay() = default;
   ~PlannerOverlayDisplay() override;
