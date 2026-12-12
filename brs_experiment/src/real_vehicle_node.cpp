@@ -91,10 +91,11 @@ scene::SceneSnapshot FromStoredScene(const be::Scene& source) {
 }
 
 Json Polygon(const scene::SceneObstacle& obstacle) {
-  Json vertices = Json::array();
-  for (const auto& point : obstacle.polygon().points())
-    vertices.push_back({point.x(), point.y()});
-  return vertices;
+    Json vertices = Json::array();
+    const auto polygon = obstacle.polygon();
+    for (const auto& point : polygon.points())
+        vertices.push_back({point.x(), point.y()});
+    return vertices;
 }
 
 class RealVehicleNode {
@@ -736,7 +737,9 @@ class RealVehicleNode {
       object.x = obstacle.x;
       object.y = obstacle.y;
       object.yaw = obstacle.yaw;
-      for (const auto& point : obstacle.polygon().points()) {
+      const auto polygon = obstacle.polygon();
+
+      for (const auto& point : polygon.points()) {
         geometry_msgs::Point32 output;
         output.x = point.x();
         output.y = point.y();

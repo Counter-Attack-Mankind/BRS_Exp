@@ -63,7 +63,7 @@ if(BUILD_CHASSIS_HARDWARE)
   add_dependencies(${PROJECT_NAME}_node ${${PROJECT_NAME}_EXPORTED_TARGETS}
     ${catkin_EXPORTED_TARGETS})
   target_link_libraries(${PROJECT_NAME}_node ${catkin_LIBRARIES}
-    ${TINYPROTOCOL_LIBRARY})
+    tinyprotocol)
 endif()
 
 ## Rename C++ executable without prefix
