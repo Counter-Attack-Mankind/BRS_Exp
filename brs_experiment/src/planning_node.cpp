@@ -3,7 +3,8 @@
 #include <std_msgs/UInt64.h>
 #include <nav_msgs/Path.h>
 #include <brs_experiment/SetObjectPose.h>
-#include <brs_experiment_msgs/Trajectory.h>
+#include <brs_experiment/Trajectory.h>
+#include <brs_experiment/TrajectoryPoint.h>
 #include <pocket_planner/planner.hpp>
 
 #include <algorithm>
@@ -75,7 +76,7 @@ struct PlanningResult {
   Json request;
   Json response;
   be::ProcessedPath path;
-  std::vector<be::TrajectoryPoint> trajectory;
+  std::vector<be::ReferenceTrajectoryPoint> trajectory;
   double timing_seconds = 0.0;
   bool success = false;
   std::string error;
@@ -115,9 +116,9 @@ class PlanningNode {
         "/search_path/brs", 1, true);
     ha_path_pub_ = private_.advertise<nav_msgs::Path>(
         "/search_path/ha", 1, true);
-    brs_trajectory_pub_ = private_.advertise<brs_experiment_msgs::Trajectory>(
+    brs_trajectory_pub_ = private_.advertise<brs_experiment::Trajectory>(
         "/reference_trajectory/brs", 1, true);
-    ha_trajectory_pub_ = private_.advertise<brs_experiment_msgs::Trajectory>(
+    ha_trajectory_pub_ = private_.advertise<brs_experiment::Trajectory>(
         "/reference_trajectory/ha", 1, true);
     lock_sub_ = private_.subscribe(
         "/simulation/start_locked", 1, &PlanningNode::LockCallback, this);
@@ -154,7 +155,7 @@ class PlanningNode {
     private_.param("timing/max_forward_speed", timing_.max_forward_speed,
                    0.25);
     private_.param("timing/max_reverse_speed", timing_.max_reverse_speed,
-                   0.20);
+                   0.25);
     private_.param("timing/max_acceleration", timing_.max_acceleration, 0.10);
     private_.param("timing/max_deceleration", timing_.max_deceleration, 0.10);
     timing_.motion_epsilon = motion_epsilon_;
@@ -385,13 +386,13 @@ class PlanningNode {
       pose.pose.orientation = Quaternion(point.yaw);
       path.poses.push_back(pose);
     }
-    brs_experiment_msgs::Trajectory trajectory;
+    brs_experiment::Trajectory trajectory;
     trajectory.header = path.header;
     trajectory.task_id = result.scene.task_id;
     trajectory.planner = result.planner;
     trajectory.result_directory = result.result_directory;
     for (const auto& point : result.trajectory) {
-      brs_experiment_msgs::TrajectoryPoint output;
+      brs_experiment::TrajectoryPoint output;
       output.time = point.time;
       output.x = point.x;
       output.y = point.y;

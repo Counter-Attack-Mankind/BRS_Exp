@@ -8,19 +8,20 @@ endif()
 find_package(yaml-cpp REQUIRED)
 find_package(Qt5 REQUIRED COMPONENTS Widgets)
 find_package(catkin REQUIRED COMPONENTS
-  brs_experiment_msgs geometry_msgs interactive_markers message_generation
+  geometry_msgs interactive_markers message_generation
   nav_msgs pluginlib pocket_planner_core roscpp rviz std_msgs std_srvs
   sandbox_msgs tf2 tf2_geometry_msgs visualization_msgs)
+add_message_files(FILES PathEvent.msg Trajectory.msg TrajectoryPoint.msg)
 add_service_files(FILES SetObjectPose.srv)
-generate_messages()
+generate_messages(DEPENDENCIES std_msgs)
 catkin_package(
   INCLUDE_DIRS include
   LIBRARIES brs_experiment_common common_math common_util scene_core
             visualization_plot scene_visualizer trajectory_player
             footprint_visualizer body_history_visualizer swept_area_visualizer
             trajectory_playback_visualizer
-  CATKIN_DEPENDS brs_experiment_msgs geometry_msgs interactive_markers
-                 message_runtime nav_msgs pluginlib pocket_planner_core roscpp
+  CATKIN_DEPENDS geometry_msgs interactive_markers message_runtime nav_msgs
+                 pluginlib pocket_planner_core roscpp
                  rviz sandbox_msgs std_msgs tf2 tf2_geometry_msgs
                  visualization_msgs)
 include_directories(include include/common/math ${catkin_INCLUDE_DIRS})

@@ -33,6 +33,9 @@
     <param name="planner" value="$(arg planner)"/>
     <param name="scene" value="$(arg scene)"/>
     <param name="results_directory" value="$(arg results_root)"/>
+    <param name="control_chain_enabled" value="$(arg enable_execution)"/>
+    <param name="require_chassis_driver" value="$(arg launch_chassis)"/>
+    <param name="trajectory_validation_timeout" value="3.0"/>
   </node>
 
   <group if="$(arg enable_execution)">

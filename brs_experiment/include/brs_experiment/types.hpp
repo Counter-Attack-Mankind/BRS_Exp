@@ -51,7 +51,7 @@ struct ProcessedPath {
   int curvature_jumps = 0;
   int short_segments = 0;
 };
-struct TrajectoryPoint {
+struct ReferenceTrajectoryPoint {
   double time = 0.0, x = 0.0, y = 0.0, yaw = 0.0;
   double velocity = 0.0, acceleration = 0.0;
   int gear = 1;

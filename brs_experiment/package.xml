@@ -7,7 +7,6 @@
   <license>Apache-2.0</license>
   <buildtool_depend>catkin</buildtool_depend>
   <build_depend>message_generation</build_depend>
-  <depend>brs_experiment_msgs</depend>
   <depend>geometry_msgs</depend>
   <depend>interactive_markers</depend>
   <depend>nav_msgs</depend>

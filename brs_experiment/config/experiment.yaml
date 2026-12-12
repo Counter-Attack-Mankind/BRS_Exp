@@ -19,6 +19,6 @@ processing:
 
 timing:
   max_forward_speed: 0.25
-  max_reverse_speed: 0.20
+  max_reverse_speed: 0.25
   max_acceleration: 0.10
   max_deceleration: 0.10

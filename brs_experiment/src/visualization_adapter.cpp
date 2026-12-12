@@ -23,7 +23,7 @@ double CurvatureAt(const std::vector<GeometricPoint>& points, double x,
 }  // namespace
 
 optimizer::Trajectory ToVisualizationTrajectory(
-    const std::vector<TrajectoryPoint>& source,
+    const std::vector<ReferenceTrajectoryPoint>& source,
     const std::vector<GeometricPoint>& geometry,
     const VehicleParameter& vehicle) {
   optimizer::Trajectory output;

@@ -6,6 +6,6 @@
 namespace brs_experiment {
 bool ParameterizeByArcLength(const ProcessedPath& path,
                              const TimingParameters& parameters,
-                             std::vector<TrajectoryPoint>* trajectory,
+                             std::vector<ReferenceTrajectoryPoint>* trajectory,
                              std::string* error);
 }  // namespace brs_experiment

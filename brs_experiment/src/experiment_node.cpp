@@ -55,7 +55,7 @@ struct RunResult {
   std::string pair_id;
   Json response;
   be::ProcessedPath path;
-  std::vector<be::TrajectoryPoint> trajectory;
+  std::vector<be::ReferenceTrajectoryPoint> trajectory;
   double timing_seconds = 0.0;
   bool success = false;
   std::string error;
@@ -130,7 +130,7 @@ class ExperimentNode {
     private_.param("timing/max_forward_speed", timing_.max_forward_speed,
                    0.25);
     private_.param("timing/max_reverse_speed", timing_.max_reverse_speed,
-                   0.20);
+                   0.25);
     private_.param("timing/max_acceleration", timing_.max_acceleration, 0.10);
     private_.param("timing/max_deceleration", timing_.max_deceleration, 0.10);
     timing_.motion_epsilon = motion_epsilon_;

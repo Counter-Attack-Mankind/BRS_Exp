@@ -1,0 +1,72 @@
+# Continuous projection and nonuniform-time reference coordination (10 Hz).
+projection_backward_window: 0.02
+projection_forward_window: 0.35
+reference_time_lead: 0.50
+
+# Pure pursuit. Tracking limits retain correction margin over planner limits,
+# while remaining below the configured chassis physical limits.
+lookahead_distance_min: 0.10
+lookahead_distance_max: 0.15
+lookahead_distance_ratio: 0.8
+lookahead_scale: 1.0
+pp_max_steer_angle: 0.60
+tracking_max_forward_speed: 0.26
+tracking_max_reverse_speed: 0.26
+tracking_max_acceleration: 0.15
+tracking_max_deceleration: 0.25
+tracking_max_steering_rate: 0.45
+
+# Signed reference-speed feedforward plus longitudinal PI correction.
+velocity_feedforward_gain: 1.0
+longitude_kp: 2.0
+longitude_ki: 0.10
+longitude_integral_limit: 0.15
+minimum_effective_speed: 0.03
+
+# Continuous lateral/longitudinal coordination. The speed floor is never
+# allowed to override this safety limit; a persistent sub-deadzone limit fails.
+lateral_speed_coordination_enabled: true
+lateral_speed_error_scale: 0.02
+heading_speed_error_scale: 0.17453
+coordination_deadzone_timeout: 2.0
+
+# Cusp state machine: approach -> brake -> confirmed stop -> next segment.
+cusp_approach_distance: 0.15
+cusp_position_tolerance: 0.035
+cusp_yaw_tolerance: 0.21
+cusp_stop_speed: 0.02
+cusp_stop_cycles: 3
+cusp_timeout: 10.0
+
+# Enable only after confirming that the chassis can physically steer at zero
+# longitudinal speed. Without steering feedback, preparation is time based and
+# is never interpreted as proof that the wheels reached the command.
+cusp_steering_prepare_enabled: false
+chassis_zero_speed_steering_supported: false
+cusp_steering_prepare_duration: 0.8
+
+# Terminal convergence and chassis low-speed quantization handling.
+final_lon_tolerance: 0.02
+final_lat_tolerance: 0.015
+final_yaw_tolerance: 0.0872665
+final_stop_speed: 0.02
+final_stable_cycles: 5
+terminal_lookahead_extension: 0.12
+terminal_slowdown_distance: 0.20
+terminal_max_speed: 0.08
+
+# Locked-failure guards. Emergency stop bypasses normal command slew limits.
+localization_jump_threshold: 0.50
+velocity_timeout: 0.30
+trust_velocity_topic: false
+preparation_timeout: 3.0
+max_lateral_error: 0.25
+max_yaw_error: 1.05
+max_projection_distance: 0.30
+obstacle_timeout: 0.50
+progress_stagnation_timeout: 4.0
+progress_stagnation_distance: 0.01
+tracking_timeout_scale: 2.0
+tracking_timeout_margin: 15.0
+
+debug_log_enable: true

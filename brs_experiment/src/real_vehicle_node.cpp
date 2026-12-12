@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -43,6 +44,9 @@ using Json = nlohmann::json;
 namespace {
 
 constexpr std::size_t kRequiredObstacleCount = 5;
+volatile std::sig_atomic_t g_shutdown_requested = 0;
+
+void SignalHandler(int) { g_shutdown_requested = 1; }
 
 double SecondsSince(const std::chrono::steady_clock::time_point& start) {
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - start)
@@ -123,6 +127,8 @@ class RealVehicleNode {
     object_publisher_ = private_.advertise<sandbox_msgs::AprilObject>(
         "/object", 10, false);
     estop_publisher_ = private_.advertise<std_msgs::Bool>("/estop", 1, true);
+    direct_stop_publisher_ =
+        private_.advertise<sandbox_msgs::ChassisCommand>("/chassis", 1, true);
     path_publisher_ = private_.advertise<nav_msgs::Path>(
         planner_ == "BRS" ? "/real_vehicle/reference_path/brs"
                           : "/real_vehicle/reference_path/ha",
@@ -140,6 +146,7 @@ class RealVehicleNode {
     timer_ = private_.createTimer(ros::Duration(0.02),
                                   &RealVehicleNode::Tick, this);
     PublishEstop(true, true);
+    PublishDirectStop();
     ROS_WARN("Scene %d %s real-vehicle experiment is SAFE-HOLD. Publish "
              "std_msgs/Bool true once on /execution_enable only after the "
              "scene is clear of people.", scene_id_, planner_.c_str());
@@ -153,7 +160,7 @@ class RealVehicleNode {
     Json request;
     Json response;
     be::ProcessedPath path;
-    std::vector<be::TrajectoryPoint> trajectory;
+    std::vector<be::ReferenceTrajectoryPoint> trajectory;
     double planning_seconds = 0.0;
     double timing_seconds = 0.0;
   };
@@ -223,6 +230,10 @@ class RealVehicleNode {
     timing_.motion_epsilon = motion_epsilon_;
     LoadManagerConfiguration();
     private_.param("results_directory", results_root_, std::string());
+    private_.param("control_chain_enabled", control_chain_enabled_, false);
+    private_.param("require_chassis_driver", require_chassis_driver_, true);
+    private_.param("trajectory_validation_timeout",
+                   trajectory_validation_timeout_, 3.0);
     if (results_root_.empty()) {
       ROS_ERROR("results_directory must be configured");
       return false;
@@ -535,19 +546,69 @@ class RealVehicleNode {
       Finalize(false, manager_->failure_reason());
       return;
     }
+    if (last_status_.vehicle_id != vehicle_id_) {
+      manager_->PlanningFinished(false, false,
+                                 "vehicle_id_changed_during_planning");
+      Finalize(false, manager_->failure_reason());
+      return;
+    }
+    std::string chain_error;
+    if (!ControlChainReady(&chain_error)) {
+      manager_->PlanningFinished(false, false,
+                                 "control_chain_not_ready:" + chain_error);
+      Finalize(false, manager_->failure_reason());
+      return;
+    }
     const sandbox_msgs::Trajectory trajectory = MakeTrajectory(*result);
     PublishPath(*result);
     trajectory_publisher_.publish(trajectory);
     trajectory_published_ = true;
     manager_->PlanningFinished(true, true);
-    tracking_started_at_ = ros::Time::now();
-    PublishEstop(false, true);
+    validation_deadline_ = ros::Time::now() +
+                           ros::Duration(trajectory_validation_timeout_);
     AppendEvent("trajectory_published_once");
+  }
+
+  bool ControlChainReady(std::string* error) const {
+    if (!control_chain_enabled_) {
+      if (error) *error = "disabled_by_launch";
+      return false;
+    }
+    if (trajectory_publisher_.getNumSubscribers() < 1) {
+      if (error) *error = "trajectory_controller_missing";
+      return false;
+    }
+    if (object_publisher_.getNumSubscribers() < 1) {
+      if (error) *error = "object_consumer_missing";
+      return false;
+    }
+    if (tracking_subscriber_.getNumPublishers() < 1) {
+      if (error) *error = "tracking_status_publisher_missing";
+      return false;
+    }
+    // Pure Pursuit and the chassis command guard both subscribe to /estop.
+    if (estop_publisher_.getNumSubscribers() < 2) {
+      if (error) *error = "estop_chain_incomplete";
+      return false;
+    }
+    // This node also subscribes to /chassis for logging. A second subscriber
+    // is therefore the physical chassis driver when it is required.
+    if (require_chassis_driver_ &&
+        direct_stop_publisher_.getNumSubscribers() < 2) {
+      if (error) *error = "physical_chassis_driver_missing";
+      return false;
+    }
+    return true;
   }
 
   void AuthorizationCallback(const std_msgs::Bool::ConstPtr& message) {
     const bool next = message && message->data;
     if (next && !authorized_) {
+      std::string error;
+      if (!ControlChainReady(&error)) {
+        ROS_ERROR("Execution authorization rejected: %s", error.c_str());
+        return;
+      }
       authorized_ = true;
       ROS_WARN("Execution authorized for this launch; authorization cannot "
                "trigger another task.");
@@ -556,6 +617,8 @@ class RealVehicleNode {
       authorized_ = false;
       if (manager_->state() ==
               execution::RealVehicleExperimentManager::State::kPlanning ||
+          manager_->state() == execution::RealVehicleExperimentManager::State::
+                                   kWaitingForTrajectoryValidation ||
           manager_->state() ==
               execution::RealVehicleExperimentManager::State::kTracking) {
         manager_->Fail("execution_authorization_revoked");
@@ -573,9 +636,32 @@ class RealVehicleNode {
       ROS_WARN_THROTTLE(1.0, "Ignored stale/mismatched tracking status");
       return;
     }
-    if (manager_->state() !=
-        execution::RealVehicleExperimentManager::State::kTracking) return;
-    if (message->status == sandbox_msgs::TrackingStatus::STARTED) {
+    const auto state = manager_->state();
+    if (message->status == sandbox_msgs::TrackingStatus::VALIDATED &&
+        state == execution::RealVehicleExperimentManager::State::
+                     kWaitingForTrajectoryValidation) {
+      std::string error;
+      if (!last_status_.ready || last_status_.vehicle_id != vehicle_id_ ||
+          last_status_.obstacle_count != kRequiredObstacleCount ||
+          !ControlChainReady(&error)) {
+        manager_->TrackingFailed(
+            error.empty() ? "scene_or_vehicle_invalid_before_execution"
+                          : "control_chain_lost_before_execution:" + error);
+        PublishSafetyHold();
+        Finalize(false, manager_->failure_reason());
+        return;
+      }
+      manager_->TrajectoryValidated();
+      PublishEstop(false, true);
+      AppendEvent("trajectory_validation_passed:" + message->reason);
+      return;
+    }
+    if (state != execution::RealVehicleExperimentManager::State::kTracking &&
+        state != execution::RealVehicleExperimentManager::State::
+                     kWaitingForTrajectoryValidation)
+      return;
+    if (message->status == sandbox_msgs::TrackingStatus::STARTED &&
+        state == execution::RealVehicleExperimentManager::State::kTracking) {
       tracking_started_at_ = ros::Time::now();
       mocap_tracking_start_ = last_status_.vehicle_stamp;
       AppendEvent("tracking_started:" + message->reason);
@@ -583,7 +669,9 @@ class RealVehicleNode {
       manager_->TrackingFailed("tracking_failed:" + message->reason);
       PublishSafetyHold();
       Finalize(false, manager_->failure_reason());
-    } else if (message->status == sandbox_msgs::TrackingStatus::REACHED) {
+    } else if (message->status == sandbox_msgs::TrackingStatus::REACHED &&
+               state == execution::RealVehicleExperimentManager::State::
+                            kTracking) {
       mocap_tracking_end_ = last_status_.vehicle_stamp;
       manager_->TrackingSucceeded();
       PublishSafetyHold();
@@ -608,7 +696,19 @@ class RealVehicleNode {
     estop_published_ = true;
   }
 
-  void PublishSafetyHold() { PublishEstop(true, true); }
+  void PublishDirectStop() {
+    if (!direct_stop_publisher_) return;
+    sandbox_msgs::ChassisCommand command;
+    command.target = vehicle_id_ >= 0 ? vehicle_id_ : 0;
+    command.throttle = 0.0;
+    command.steering = 0.0;
+    direct_stop_publisher_.publish(command);
+  }
+
+  void PublishSafetyHold() {
+    PublishEstop(true, true);
+    PublishDirectStop();
+  }
 
   void PublishObjects(const scene::SceneSnapshot& snapshot,
                       const scene::MocapSceneProvider::Status& status) {
@@ -729,6 +829,37 @@ class RealVehicleNode {
     return marker;
   }
 
+  void UpdateClosedLoopHistory(
+      const scene::SceneSnapshot& snapshot,
+      const scene::MocapSceneProvider::Status& status) {
+    if (!status.vehicle_fresh) return;
+    geometry_msgs::Point point;
+    point.x = snapshot.start.x;
+    point.y = snapshot.start.y;
+    point.z = 0.015;
+    if (closed_loop_history_.empty() ||
+        std::hypot(point.x - closed_loop_history_.back().x,
+                   point.y - closed_loop_history_.back().y) >= 0.005)
+      closed_loop_history_.push_back(point);
+  }
+
+  visualization_msgs::Marker ClosedLoopHistoryMarker() const {
+    visualization_msgs::Marker marker;
+    marker.header.frame_id = frame_id_;
+    marker.header.stamp = ros::Time::now();
+    marker.ns = "closed_loop_history";
+    marker.id = 5;
+    marker.type = visualization_msgs::Marker::LINE_STRIP;
+    marker.action = visualization_msgs::Marker::ADD;
+    marker.scale.x = 0.018;
+    marker.color.r = planner_ == "BRS" ? 0.09f : 0.71f;
+    marker.color.g = planner_ == "BRS" ? 0.39f : 0.23f;
+    marker.color.b = planner_ == "BRS" ? 0.63f : 0.22f;
+    marker.color.a = 0.85f;
+    marker.points = closed_loop_history_;
+    return marker;
+  }
+
   void PublishVisualization(const scene::SceneSnapshot& snapshot,
                             double now) {
     visualization_msgs::MarkerArray array;
@@ -752,6 +883,7 @@ class RealVehicleNode {
     }
     array.markers.push_back(FootprintMarker(
         goal_, 4, "fixed_goal", 0.65f, 0.25f, 0.80f, 0.9f));
+    array.markers.push_back(ClosedLoopHistoryMarker());
     visualization_msgs::Marker text;
     text.header.frame_id = frame_id_;
     text.header.stamp = ros::Time::now();
@@ -776,17 +908,21 @@ class RealVehicleNode {
             << manager_->stationary_remaining(now) << " s";
     if (planner_ == "HA") {
       const auto& error = manager_->reproduction_error();
-      label << "\npos " << std::fixed << std::setprecision(3)
-            << error.position << "/"
-            << manager_configuration_.reproduction_position_threshold
-            << " m  yaw " << std::setprecision(2)
-            << error.yaw * 180.0 / M_PI << "/"
-            << manager_configuration_.reproduction_yaw_threshold * 180.0 /
-                   M_PI
-            << " deg\nobs " << std::setprecision(3)
-            << error.obstacle_boundary << "/"
-            << manager_configuration_.reproduction_obstacle_boundary_threshold
-            << " m (" << error.worst_obstacle << ")";
+      if (!error.valid) {
+        label << "\nREPRODUCTION DATA INVALID";
+      } else {
+        label << "\npos " << std::fixed << std::setprecision(3)
+              << error.position << "/"
+              << manager_configuration_.reproduction_position_threshold
+              << " m  yaw " << std::setprecision(2)
+              << error.yaw * 180.0 / M_PI << "/"
+              << manager_configuration_.reproduction_yaw_threshold * 180.0 /
+                     M_PI
+              << " deg\nobs " << std::setprecision(3)
+              << error.obstacle_boundary << "/"
+              << manager_configuration_.reproduction_obstacle_boundary_threshold
+              << " m (" << error.worst_obstacle << ")";
+      }
     }
     text.text = label.str();
     array.markers.push_back(text);
@@ -794,6 +930,12 @@ class RealVehicleNode {
   }
 
   void Tick(const ros::TimerEvent&) {
+    if (g_shutdown_requested) {
+      PublishSafetyHold();
+      logger_.Stop();
+      ros::shutdown();
+      return;
+    }
     scene::SceneSnapshot snapshot;
     scene::MocapSceneProvider::Status status;
     mocap_.Snapshot(&snapshot, &status);
@@ -811,6 +953,15 @@ class RealVehicleNode {
     // A completed worker result is intentionally consumed only after the
     // newest mocap sample has revalidated the frozen planning scene.
     HandlePlanningCompletion();
+    if (manager_->state() == execution::RealVehicleExperimentManager::State::
+                                 kWaitingForTrajectoryValidation &&
+        !validation_deadline_.isZero() &&
+        ros::Time::now() > validation_deadline_) {
+      manager_->TrackingFailed("trajectory_validation_timeout");
+      PublishSafetyHold();
+      Finalize(false, manager_->failure_reason());
+    }
+    UpdateClosedLoopHistory(snapshot, status);
     PublishVisualization(snapshot, now);
     if (task_started_ && status.vehicle_fresh)
       logger_.LogPose(status.vehicle_stamp > 0.0 ? status.vehicle_stamp : now,
@@ -884,6 +1035,7 @@ class RealVehicleNode {
 
   ros::NodeHandle private_;
   ros::Publisher trajectory_publisher_, object_publisher_, estop_publisher_;
+  ros::Publisher direct_stop_publisher_;
   ros::Publisher path_publisher_, marker_publisher_;
   ros::Subscriber tracking_subscriber_, authorization_subscriber_;
   ros::Subscriber command_subscriber_;
@@ -910,10 +1062,13 @@ class RealVehicleNode {
   double time_limit_ = 10.0, motion_epsilon_ = 1e-4;
   double short_threshold_ = 0.01;
   bool authorized_ = false, task_started_ = false;
+  bool control_chain_enabled_ = false;
+  bool require_chassis_driver_ = true;
   bool trajectory_published_ = false, terminal_written_ = false;
   bool estop_active_ = true, estop_published_ = false;
   std::atomic<bool> shutting_down_{false};
-  ros::Time planning_started_at_, tracking_started_at_;
+  ros::Time planning_started_at_, tracking_started_at_, validation_deadline_;
+  double trajectory_validation_timeout_ = 3.0;
   double planning_seconds_ = 0.0, timing_seconds_ = 0.0;
   double reference_duration_ = 0.0;
   double mocap_tracking_start_ = 0.0, mocap_tracking_end_ = 0.0;
@@ -921,12 +1076,15 @@ class RealVehicleNode {
   std::thread worker_;
   std::mutex completion_mutex_;
   std::shared_ptr<PlanningResult> completed_;
+  std::vector<geometry_msgs::Point> closed_loop_history_;
 };
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  ros::init(argc, argv, "brs_real_vehicle");
+  ros::init(argc, argv, "brs_real_vehicle", ros::init_options::NoSigintHandler);
+  std::signal(SIGINT, SignalHandler);
+  std::signal(SIGTERM, SignalHandler);
   RealVehicleNode node;
   if (!node.Initialize()) return 1;
   ros::spin();

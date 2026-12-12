@@ -16,6 +16,7 @@ class RealVehicleExperimentManager {
     kWaitingForStationary,
     kReadyToPlan,
     kPlanning,
+    kWaitingForTrajectoryValidation,
     kTracking,
     kSucceeded,
     kFailed,
@@ -39,6 +40,7 @@ class RealVehicleExperimentManager {
     double yaw = 0.0;
     double obstacle_boundary = 0.0;
     std::string worst_obstacle;
+    bool valid = false;
     bool within_limits = false;
   };
 
@@ -50,6 +52,7 @@ class RealVehicleExperimentManager {
   bool BeginPlanning(scene::SceneSnapshot* frozen);
   void PlanningFinished(bool success, bool execute,
                         const std::string& reason = "planning_failed");
+  void TrajectoryValidated();
   void TrackingSucceeded();
   void TrackingFailed(const std::string& reason);
   void Fail(const std::string& reason);

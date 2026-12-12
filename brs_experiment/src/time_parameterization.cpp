@@ -43,7 +43,7 @@ GeometricPoint AtStation(const std::vector<GeometricPoint>& points, double s,
 
 bool ParameterizeByArcLength(const ProcessedPath& path,
                              const TimingParameters& p,
-                             std::vector<TrajectoryPoint>* trajectory,
+                             std::vector<ReferenceTrajectoryPoint>* trajectory,
                              std::string* error) {
   if (!trajectory) { if (error) *error = "null trajectory output"; return false; }
   try {
@@ -54,7 +54,7 @@ bool ParameterizeByArcLength(const ProcessedPath& path,
     if (path.motion_segments.empty())
       throw std::runtime_error("path has no motion segments derived from pieces");
 
-    std::vector<TrajectoryPoint> result;
+    std::vector<ReferenceTrajectoryPoint> result;
     double current_time = 0.0;
     for (const auto& segment : path.motion_segments) {
       if (segment.direction != 1 && segment.direction != -1)
@@ -115,7 +115,7 @@ bool ParameterizeByArcLength(const ProcessedPath& path,
       }
 
       for (std::size_t i = 0; i < nodes.size(); ++i) {
-        TrajectoryPoint point;
+        ReferenceTrajectoryPoint point;
         point.time = current_time; point.x = nodes[i].x; point.y = nodes[i].y;
         point.yaw = nodes[i].yaw; point.velocity = segment.direction * speed[i];
         point.acceleration = acceleration[i]; point.gear = segment.direction;

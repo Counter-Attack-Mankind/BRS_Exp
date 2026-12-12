@@ -63,6 +63,7 @@ RealVehicleExperimentManager::ReproductionError
 RealVehicleExperimentManager::ComputeReproductionError(
     const scene::SceneSnapshot& snapshot) const {
   ReproductionError error;
+  error.valid = true;
   error.position = PoseDistance(snapshot.start, baseline_.start);
   error.yaw = YawDistance(snapshot.start.yaw, baseline_.start.yaw);
   std::map<std::string, const scene::SceneObstacle*> baseline;
@@ -115,7 +116,10 @@ void RealVehicleExperimentManager::Observe(
   have_latest_ = true;
   if (state_ == State::kSucceeded || state_ == State::kFailed) return;
   if (!data_valid) {
-    if (state_ == State::kPlanning || state_ == State::kTracking) {
+    if (ha_mode_) reproduction_error_.valid = false;
+    if (state_ == State::kPlanning ||
+        state_ == State::kWaitingForTrajectoryValidation ||
+        state_ == State::kTracking) {
       Fail("mocap_data_invalid");
     } else {
       state_ = State::kWaitingForLocalization;
@@ -123,6 +127,9 @@ void RealVehicleExperimentManager::Observe(
     }
     return;
   }
+  // Keep HA reproduction diagnostics live whenever mocap is valid, even
+  // before the operator authorizes execution.
+  if (ha_mode_) reproduction_error_ = ComputeReproductionError(snapshot);
   if (state_ == State::kPlanning) {
     if (PoseDistance(snapshot.start, frozen_.start) >
             configuration_.frozen_vehicle_position_threshold ||
@@ -133,14 +140,14 @@ void RealVehicleExperimentManager::Observe(
       Fail("scene_moved_during_planning");
     return;
   }
-  if (state_ == State::kTracking) return;
+  if (state_ == State::kWaitingForTrajectoryValidation ||
+      state_ == State::kTracking) return;
   if (!authorized) {
     state_ = State::kWaitingForAuthorization;
     stable_since_ = now;
     return;
   }
   if (ha_mode_) {
-    reproduction_error_ = ComputeReproductionError(snapshot);
     if (!reproduction_error_.within_limits) {
       state_ = State::kWaitingForReproduction;
       stable_reference_ = snapshot;
@@ -180,7 +187,13 @@ void RealVehicleExperimentManager::PlanningFinished(
     Fail(reason);
     return;
   }
-  state_ = execute ? State::kTracking : State::kSucceeded;
+  state_ = execute ? State::kWaitingForTrajectoryValidation
+                   : State::kSucceeded;
+}
+
+void RealVehicleExperimentManager::TrajectoryValidated() {
+  if (state_ == State::kWaitingForTrajectoryValidation)
+    state_ = State::kTracking;
 }
 
 void RealVehicleExperimentManager::TrackingSucceeded() {
@@ -188,7 +201,9 @@ void RealVehicleExperimentManager::TrackingSucceeded() {
 }
 
 void RealVehicleExperimentManager::TrackingFailed(const std::string& reason) {
-  if (state_ == State::kTracking) Fail(reason);
+  if (state_ == State::kWaitingForTrajectoryValidation ||
+      state_ == State::kTracking)
+    Fail(reason);
 }
 
 void RealVehicleExperimentManager::Fail(const std::string& reason) {
@@ -211,6 +226,8 @@ std::string RealVehicleExperimentManager::StateName() const {
     case State::kWaitingForStationary: return "STATIONARY COUNTDOWN";
     case State::kReadyToPlan: return "READY TO PLAN";
     case State::kPlanning: return "PLANNING";
+    case State::kWaitingForTrajectoryValidation:
+      return "WAITING FOR TRAJECTORY VALIDATION";
     case State::kTracking: return "TRACKING";
     case State::kSucceeded: return "EXPERIMENT SUCCEEDED";
     case State::kFailed: return "EXPERIMENT FAILED: " + failure_reason_;
