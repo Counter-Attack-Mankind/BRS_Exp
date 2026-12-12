@@ -175,7 +175,7 @@ void SweptAreaVisualizer::QueueDirtyMarkers() {
       }
       VisualizationPlot::PlotGridCells(
           x, y, resolution_, fill, static_cast<int>(index),
-          marker_namespace_ + suffix, 0.008, 0.01);
+          marker_namespace_ + suffix, 0.020, 0.01);
     }
     layer->published_chunk_count = layer->marker_chunks.size();
     layer->first_dirty_chunk = std::numeric_limits<std::size_t>::max();
