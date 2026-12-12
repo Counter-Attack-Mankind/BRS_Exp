@@ -524,6 +524,7 @@ class RealVehicleNode {
       pose.header = path.header;
       pose.pose.position.x = point.x;
       pose.pose.position.y = point.y;
+      pose.pose.position.z = 0.03;
       pose.pose.orientation = Quaternion(point.yaw);
       path.poses.push_back(pose);
     }

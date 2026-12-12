@@ -1,0 +1,12 @@
+1797068087.1832533 planning_triggered scene=2 planner=BRS
+1797068087.204669 trajectory_published_once
+1797068087.207 task=2 vehicle=5 tracking_status=0 reason=trajectory received; waiting for fresh scene data
+1797068087.2070141 tracking_status:trajectory received; waiting for fresh scene data
+1797068087.208 task=2 vehicle=5 tracking_status=1 reason=trajectory direction validation succeeded
+1797068087.2081099 trajectory_validation_passed:trajectory direction validation succeeded
+1797068087.241 task=2 vehicle=5 tracking_status=2 reason=fresh vehicle localization and obstacle set received
+1797068087.2410386 tracking_started:fresh vehicle localization and obstacle set received
+1797068108.241 task=2 vehicle=5 entered final approach
+1797068110.041 task=2 vehicle=5 terminal pose reached; confirming stationary state
+1797068110.841 task=2 vehicle=5 tracking_status=4 reason=terminal pose and stationary state confirmed
+1797068110.8430614 terminal success=true terminal pose and stationary state confirmed

@@ -1,0 +1,7 @@
+position_error: 0.0015875456694545947
+position_threshold: 0.02
+yaw_error: 0.0073605681153683378
+yaw_threshold: 0.087266462599999997
+obstacle_boundary_error: 0.00063865053229532093
+obstacle_boundary_threshold: 0.0050000000000000001
+worst_obstacle: obstacle_3

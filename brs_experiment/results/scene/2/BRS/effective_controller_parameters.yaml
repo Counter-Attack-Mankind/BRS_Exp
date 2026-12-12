@@ -1,0 +1,14 @@
+vehicle_id: 5
+task_id: 2
+longitude_kp: 2.5
+longitude_ki: 0.15
+velocity_feedforward_gain: 1
+lookahead_scale: 1.2
+lateral_speed_coordination_enabled: 1
+lateral_speed_error_scale: 0.02
+heading_speed_error_scale: 0.17453
+coordination_deadzone_timeout: 2
+cusp_steering_prepare_enabled: 0
+chassis_zero_speed_steering_supported: 0
+cusp_steering_prepare_duration: 0.8
+collision_stop_condition: footprint_overlap

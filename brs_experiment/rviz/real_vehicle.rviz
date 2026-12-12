@@ -63,11 +63,14 @@ Visualization Manager:
       Class: brs_experiment/LockedTopDownOrtho
       Name: Current View
       Near Clip Distance: 0.01
-      Scale: 90
+      Scale: 300
       Target Frame: <Fixed Frame>
       X: 1.25
       Y: 2.25
     Saved: ~
 Window Geometry:
-  Height: 900
-  Width: 1440
+  Height: 1600
+  Width: 2500
+  X: 0
+  Y: 0
+

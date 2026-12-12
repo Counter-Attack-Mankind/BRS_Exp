@@ -1,0 +1,17 @@
+1797066748.6546531 planning_triggered scene=1 planner=HA
+1797066748.675837 trajectory_published_once
+1797066748.679 task=1 vehicle=5 tracking_status=0 reason=trajectory received; waiting for fresh scene data
+1797066748.6791894 tracking_status:trajectory received; waiting for fresh scene data
+1797066748.680 task=1 vehicle=5 tracking_status=1 reason=trajectory direction validation succeeded
+1797066748.6799152 trajectory_validation_passed:trajectory direction validation succeeded
+1797066748.737 task=1 vehicle=5 tracking_status=2 reason=fresh vehicle localization and obstacle set received
+1797066748.7373822 tracking_started:fresh vehicle localization and obstacle set received
+1797066749.337 task=1 vehicle=5 approaching cusp segment=0
+1797066750.437 task=1 vehicle=5 cusp pose reached; controlled braking
+1797066750.737 task=1 vehicle=5 cusp stationary confirmation started
+1797066750.937 task=1 vehicle=5 tracking_status=3 reason=confirmed stop; activated segment 1; steering preparation disabled
+1797066750.9376502 tracking_status:confirmed stop; activated segment 1; steering preparation disabled
+1797066770.037 task=1 vehicle=5 entered final approach
+1797066771.937 task=1 vehicle=5 terminal pose reached; confirming stationary state
+1797066772.638 task=1 vehicle=5 tracking_status=4 reason=terminal pose and stationary state confirmed
+1797066772.6382003 terminal success=true terminal pose and stationary state confirmed
