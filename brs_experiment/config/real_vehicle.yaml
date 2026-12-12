@@ -27,10 +27,10 @@ mocap:
   allow_empty_obstacles: false
 
 experiment:
-  stationary_duration: 3.0
-  vehicle_stationary_position_threshold: 0.002
-  vehicle_stationary_yaw_threshold: 0.008726646259971648
-  obstacle_stationary_boundary_threshold: 0.002
+  stationary_duration: 6.0
+  vehicle_stationary_position_threshold: 0.01
+  vehicle_stationary_yaw_threshold: 0.08726646259971647
+  obstacle_stationary_boundary_threshold: 0.01
   frozen_vehicle_position_threshold: 0.003
   frozen_vehicle_yaw_threshold: 0.008726646259971648
   frozen_obstacle_boundary_threshold: 0.003

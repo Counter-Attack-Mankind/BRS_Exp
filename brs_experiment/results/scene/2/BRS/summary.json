@@ -1,0 +1,17 @@
+{
+  "mocap_tracking_end": 1797076938.891135,
+  "mocap_tracking_start": 1797076916.391206,
+  "overall_experiment_success": true,
+  "planner": "BRS",
+  "planning_seconds": 0.067831791,
+  "planning_success": true,
+  "planning_triggered": true,
+  "reference_duration_seconds": 20.96779274651334,
+  "scene": 2,
+  "terminal_reason": "terminal pose and stationary state confirmed",
+  "time_parameterization_seconds": 1.7023e-05,
+  "tracking_execution_seconds": 22.500218968,
+  "tracking_success": true,
+  "trajectory_generation_success": true,
+  "trajectory_published": true
+}

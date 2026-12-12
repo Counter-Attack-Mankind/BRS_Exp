@@ -9,7 +9,7 @@
   <arg name="launch_rviz" default="true"/>
   <arg name="launch_vrpn" default="true"/>
   <arg name="launch_chassis" default="true"/>
-  <arg name="serial_port" default="/dev/ttyUSB0"/>
+  <arg name="serial_port" default="/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"/>
   <arg name="results_root" default="$(find brs_experiment)/results"/>
 
   <node if="$(arg launch_vrpn)" pkg="vrpn_client_ros"
