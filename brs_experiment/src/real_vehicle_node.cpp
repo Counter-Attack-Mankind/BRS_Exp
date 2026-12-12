@@ -39,6 +39,7 @@
 #include "visualize/scene_visualizer.h"
 #include "visualize/visualization_palette.h"
 #include "visualize/visualization_plot.h"
+#include "visualize/swept_area_visualizer.h"
 
 namespace fs = std::filesystem;
 namespace be = brs_experiment;
@@ -128,6 +129,15 @@ class RealVehicleNode {
     if (!mocap_.Initialize(private_, static_scene)) return false;
     scene_visualizer_.Initialize(private_, frame_id_, vehicle_,
                                  "/real_vehicle/markers");
+    private_.param("visualization/swept_area_resolution",
+                   swept_area_resolution_, 0.005);
+    std::string swept_area_error;
+    if (!swept_area_visualizer_.Initialize(
+            vehicle_, swept_area_resolution_, &swept_area_error,
+            "actual_vehicle_swept_area", planner_)) {
+      ROS_ERROR_STREAM(swept_area_error);
+      return false;
+    }
 
     trajectory_publisher_ = private_.advertise<sandbox_msgs::Trajectory>(
         "/traj", 1, true);
@@ -793,8 +803,30 @@ class RealVehicleNode {
     point.z = 0.015;
     if (closed_loop_history_.empty() ||
         std::hypot(point.x - closed_loop_history_.back().x,
-                   point.y - closed_loop_history_.back().y) >= 0.005)
+                   point.y - closed_loop_history_.back().y) >= 0.005) {
       closed_loop_history_.push_back(point);
+    }
+
+    // Sample the actual footprint independently of the centerline so that
+    // heading changes also contribute to the swept area.
+    optimizer::TrajectoryNode pose{};
+    pose.x = snapshot.start.x;
+    pose.y = snapshot.start.y;
+    pose.theta = snapshot.start.yaw;
+    const double radius = std::hypot(
+        std::max(vehicle_.wheel_base + vehicle_.front_hang, vehicle_.rear_hang),
+        vehicle_.width * 0.5);
+    const double yaw_delta = std::remainder(
+        pose.theta - last_swept_pose_.theta, 2.0 * M_PI);
+    if (!has_last_swept_pose_ ||
+        std::hypot(pose.x - last_swept_pose_.x,
+                   pose.y - last_swept_pose_.y) + radius * std::abs(yaw_delta)
+            >= swept_area_resolution_) {
+      // Use one color per planner, independent of driving direction.
+      swept_area_visualizer_.Update(pose, true);
+      last_swept_pose_ = pose;
+      has_last_swept_pose_ = true;
+    }
   }
 
   void PublishVisualization(const scene::SceneSnapshot& snapshot,
@@ -848,6 +880,7 @@ class RealVehicleNode {
       }
     }
     scene_visualizer_.QueuePlanningStage(bounds_, label.str());
+    swept_area_visualizer_.QueueDirtyMarkers();
     scene_visualizer_.Trigger();
   }
 
@@ -900,6 +933,8 @@ class RealVehicleNode {
       scene::SceneSnapshot frozen;
       if (manager_->BeginPlanning(&frozen)) {
         closed_loop_history_.clear();
+        swept_area_visualizer_.Clear();
+        has_last_swept_pose_ = false;
         record_closed_loop_history_ = true;
         BeginPlanning(frozen);
       }
@@ -970,6 +1005,10 @@ class RealVehicleNode {
   ros::Timer timer_;
   scene::MocapSceneProvider mocap_;
   visualization::SceneVisualizer scene_visualizer_;
+  visualization::SweptAreaVisualizer swept_area_visualizer_;
+  double swept_area_resolution_ = 0.005;
+  optimizer::TrajectoryNode last_swept_pose_{};
+  bool has_last_swept_pose_ = false;
   execution::RealVehicleLogger logger_;
   std::unique_ptr<execution::RealVehicleExperimentManager> manager_;
   execution::RealVehicleExperimentManager::Configuration
