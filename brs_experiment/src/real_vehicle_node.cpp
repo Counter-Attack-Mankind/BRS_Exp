@@ -855,31 +855,17 @@ class RealVehicleNode {
           "actual_vehicle_trail");
     }
     std::ostringstream label;
-    label << "Scene " << scene_id_ << " | " << planner_ << "\n"
-          << manager_->StateName();
+    label << "Scene " << scene_id_ << " | " << planner_;
+
     if (manager_->state() ==
-        execution::RealVehicleExperimentManager::State::kWaitingForStationary)
-      label << "  " << std::fixed << std::setprecision(1)
-            << manager_->stationary_remaining(now) << " s";
-    if (planner_ == "HA") {
-      const auto& error = manager_->reproduction_error();
-      if (!error.valid) {
-        label << "\nREPRODUCTION DATA INVALID";
-      } else {
-        label << "\npos " << std::fixed << std::setprecision(3)
-              << error.position << "/"
-              << manager_configuration_.reproduction_position_threshold
-              << " m  yaw " << std::setprecision(2)
-              << error.yaw * 180.0 / M_PI << "/"
-              << manager_configuration_.reproduction_yaw_threshold * 180.0 /
-                     M_PI
-              << " deg\nobs " << std::setprecision(3)
-              << error.obstacle_boundary << "/"
-              << manager_configuration_.reproduction_obstacle_boundary_threshold
-              << " m (" << error.worst_obstacle << ")";
-      }
+      execution::RealVehicleExperimentManager::State::kWaitingForStationary) {
+      label << "\n"
+        << std::fixed << std::setprecision(1)
+        << manager_->stationary_remaining(now) << " s";
     }
+
     scene_visualizer_.QueuePlanningStage(bounds_, label.str());
+
     swept_area_visualizer_.QueueDirtyMarkers();
     scene_visualizer_.Trigger();
   }

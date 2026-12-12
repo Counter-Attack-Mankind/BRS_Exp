@@ -91,31 +91,46 @@ void SceneVisualizer::QueueGoal(const scene::Pose2d& goal) const {
 }
 
 void SceneVisualizer::QueuePlanningStage(
-    const std::array<double, 4>& bounds, const std::string& text) const {
-  if (text.empty()) {
-    ClearPlanningStage();
-    return;
+    const std::array<double, 4>& bounds,
+    const std::string& text) const {
+
+  const double text_scale = 0.075;
+  const double margin_x = 0.03;
+  const double margin_y = 0.05;
+  const double line_spacing = 0.10;
+
+  // 清除上一帧文字
+  ClearPlanningStage();
+
+  std::istringstream stream(text);
+  std::string line;
+  int index = 0;
+
+  while (std::getline(stream, line)) {
+    if (line.empty()) continue;
+
+    const double estimated_width =
+        line.size() * text_scale * 0.55;
+
+    const double x =
+        bounds[0] + margin_x + 0.5 * estimated_width;
+
+    const double y =
+        bounds[3] - margin_y - 0.5 * text_scale
+        - index * line_spacing;
+
+    VisualizationPlot::PlotText(
+        x, y, line, text_scale, Color::Black,
+        index, "planning_stage_status");
+
+    ++index;
   }
-  const double map_width = std::max(0.1, bounds[1] - bounds[0]);
-  const double map_height = std::max(0.1, bounds[3] - bounds[2]);
-  const double margin = std::min(0.10, 0.04 * map_height);
-  const double available_width = std::max(0.1, map_width - 2.0 * margin);
-  const double nominal_scale = std::min(0.075, 0.045 * map_height);
-  const double estimated_units = std::max<std::size_t>(1, text.size()) * 0.55;
-  const double text_scale = std::max(
-      0.04, std::min(nominal_scale, available_width / estimated_units));
-  const double estimated_width =
-      std::min(available_width, estimated_units * text_scale);
-  const double x = bounds[0] + margin + 0.5 * estimated_width;
-  const double y = bounds[3] - margin - 0.5 * text_scale;
-  VisualizationPlot::PlotText(x, y, text, text_scale, Color::Black, 0,
-                              "planning_stage_status");
 }
 
 void SceneVisualizer::ClearPlanningStage() const {
-  VisualizationPlot::ClearMarkers("planning_stage_status", 0, 0);
+  VisualizationPlot::ClearMarkers(
+      "planning_stage_status", 0, 15);
 }
-
 void SceneVisualizer::QueueOptimizedTrajectory(
     const optimizer::Trajectory& trajectory, const std::string& planner,
     const std::string& marker_prefix, bool clear_existing) const {
