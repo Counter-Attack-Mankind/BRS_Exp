@@ -356,8 +356,7 @@ class SimulationNode {
 
   visualization_msgs::InteractiveMarker MakeInteractiveMarker(
       const std::string& object_id, double length, double width,
-      bool is_vehicle, bool interactive,
-      std::size_t obstacle_number = 0) const {
+      bool is_vehicle, bool interactive) const {
     visualization_msgs::InteractiveMarker marker;
     marker.header.frame_id = scenario_.frame_id();
     marker.name = object_id;
@@ -406,7 +405,7 @@ class SimulationNode {
       number.color.g = 0.0f;
       number.color.b = 0.0f;
       number.color.a = 1.0f;
-      number.text = std::to_string(obstacle_number);
+      number.text = object_id;
       move.markers.push_back(number);
     }
     marker.controls.push_back(move);
@@ -431,7 +430,7 @@ class SimulationNode {
       const auto& obstacle = scenario_.obstacles()[i];
       interactive_server_->insert(
           MakeInteractiveMarker(obstacle.id, obstacle.length, obstacle.width,
-                                false, interactive, i + 1),
+                                false, interactive),
           [this](const visualization_msgs::InteractiveMarkerFeedbackConstPtr&
                      feedback) { HandleInteractiveFeedback(feedback); });
       menu_handler_.apply(*interactive_server_, obstacle.id);

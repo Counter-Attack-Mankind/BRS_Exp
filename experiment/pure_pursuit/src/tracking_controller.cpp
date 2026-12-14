@@ -540,6 +540,7 @@ class TrackingController {
     if (result.distance > max_projection_distance_) {
       Fail("vehicle too far from active trajectory segment"); return false;
     }
+    projected_s_ = result.s;
     high_water_s_ = std::max(high_water_s_, result.s);
     actual_s_ = std::max(result.s, high_water_s_ - projection_back_);
     actual_s_ = Clamp(actual_s_, path_.segment(segment_index_).s_begin,
@@ -862,6 +863,11 @@ class TrackingController {
     } else if (std::abs(command) >= minimum_effective_speed_ &&
                (ros::Time::now() - last_progress_time_).toSec() >
                    stagnation_timeout_) {
+      ROS_ERROR("[PP] progress s=%.4f projected=%.4f anchor=%.4f age=%.3f "
+                "command=%.4f velocity=%.4f displacement=%.4f",
+                actual_s_, projected_s_, last_progress_s_,
+                (ros::Time::now() - last_progress_time_).toSec(), command,
+                SignedVelocity(), std::hypot(object_.x - start_x_, object_.y - start_y_));
       Fail("progress stalled with active motion command"); return false;
     }
     return true;
@@ -884,6 +890,8 @@ class TrackingController {
             (ros::Time::now() - item.second.received).toSec() <= obstacle_timeout_;
       if (vehicle_ready && obstacles_ready) {
         phase_ = Phase::kFollowing;
+        start_x_ = object_.x;
+        start_y_ = object_.y;
         task_start_ = phase_start_ = last_progress_time_ = ros::Time::now();
         last_progress_s_ = actual_s_;
         ResetControl();
@@ -1041,7 +1049,9 @@ class TrackingController {
                        "minimum_obstacle_distance,using_virtual_lookahead,"
                        "dynamic_speed_limit_factor,speed_before_coordination,"
                        "speed_after_coordination,desired_steering,limited_steering,"
-                       "steering_preparation,throttle,steering,failure_reason\n";
+                       "steering_preparation,throttle,steering,failure_reason,"
+                       "projection_s,progress_anchor_s,progress_age_s,dx,dy,mocap_velocity,"
+                       "feedback_velocity,feedback_age_s\n";
     std::ofstream parameters(result_directory_ +
                              "/effective_controller_parameters.yaml");
     if (parameters)
@@ -1087,7 +1097,7 @@ class TrackingController {
            double steering, double lookahead_x, double lookahead_y,
            const std::string& reason) {
     if (!tracking_log_) return;
-    tracking_log_ << ros::Time::now().toSec() << ',' << tracking_object_ << ','
+    tracking_log_ << std::setprecision(17) << ros::Time::now().toSec() << ',' << tracking_object_ << ','
                   << task_id_ << ',' << segment_index_ << ',' << Gear() << ','
                   << PhaseName(phase_) << ',' << actual_s_ << ','
                   << reference_time_ << ',' << object_.x << ',' << object_.y
@@ -1102,7 +1112,13 @@ class TrackingController {
                   << speed_after_coordination_ << ',' << desired_steering_ << ','
                   << limited_steering_ << ','
                   << (phase_ == Phase::kCuspSteeringPrepare ? 1 : 0) << ','
-                  << throttle << ',' << steering << ',' << reason << '\n';
+                  << throttle << ',' << steering << ',' << reason << ','
+                  << projected_s_ << ',' << last_progress_s_ << ','
+                  << (ros::Time::now() - last_progress_time_).toSec() << ','
+                  << object_.x - start_x_ << ',' << object_.y - start_y_ << ','
+                  << estimated_velocity_ << ',' << measured_velocity_ << ','
+                  << (velocity_seen_ ? (ros::Time::now() - last_velocity_time_).toSec()
+                                     : -1.0) << '\n';
     tracking_log_.flush();
   }
 
@@ -1129,6 +1145,7 @@ class TrackingController {
   ros::Time last_progress_time_;
   double measured_velocity_ = 0.0, estimated_velocity_ = 0.0;
   double motion_heading_ = 0.0, actual_s_ = 0.0, high_water_s_ = 0.0;
+  double projected_s_ = 0.0, start_x_ = 0.0, start_y_ = 0.0;
   double reference_time_ = 0.0, last_progress_s_ = 0.0;
   double last_command_ = 0.0, last_steering_ = 0.0, integral_error_ = 0.0;
   int stable_cycles_ = 0, direction_conflict_cycles_ = 0;

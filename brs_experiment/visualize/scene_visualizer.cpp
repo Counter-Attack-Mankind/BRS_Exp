@@ -1,3 +1,4 @@
+#include "scene/obstacle_id.h"
 #include "visualize/scene_visualizer.h"
 
 #include <algorithm>
@@ -22,9 +23,7 @@ void SceneVisualizer::Initialize(ros::NodeHandle& node,
 
 void SceneVisualizer::QueueScene(const scene::SceneSnapshot& snapshot) const {
   QueueMap(snapshot);
-  for (std::size_t i = 0; i < snapshot.obstacles.size(); ++i) {
-    QueueObstacle(snapshot.obstacles[i], i);
-  }
+  QueueObstacles(snapshot);
   QueueStart(snapshot.start);
   QueueGoal(snapshot.goal);
 }
@@ -37,18 +36,30 @@ void SceneVisualizer::QueueMap(const scene::SceneSnapshot& snapshot) const {
                                  "scene_boundary");
 }
 
-void SceneVisualizer::QueueObstacle(const scene::SceneObstacle& obstacle,
-                                    std::size_t index) const {
-  const auto polygon = obstacle.polygon();
-  const int marker_id = static_cast<int>(index);
-  VisualizationPlot::PlotFilledPolygon(polygon, palette::ObstacleFill(), marker_id,
-                                       "scene_obstacle_fill", 0.01);
-  VisualizationPlot::PlotPolygon(polygon, palette::kObstacleLineWidth,
-                                 palette::ObstacleEdge(), marker_id,
-                                 "scene_obstacle_outline");
-  VisualizationPlot::PlotText(obstacle.x, obstacle.y,
-                              obstacle.id, 0.08, Color::Black,
-                              marker_id, "scene_obstacle_label");
+void SceneVisualizer::QueueObstacles(const scene::SceneSnapshot& snapshot) const {
+  decltype(visible_obstacles_) current;
+  for (const auto& obstacle : snapshot.obstacles) {
+    const int number = scene::ObstacleId(obstacle.id);
+    // Non-NOKOV legacy labels (e.g. box_1) get their own RViz namespace.
+    const std::string suffix = number < 0 ? "/" + obstacle.id : "";
+    const int id = std::max(0, number);
+    current.emplace(suffix, id);
+    const auto polygon = obstacle.polygon();
+    VisualizationPlot::PlotFilledPolygon(polygon, palette::ObstacleFill(), id,
+                                         "scene_obstacle_fill" + suffix, 0.01);
+    VisualizationPlot::PlotPolygon(polygon, palette::kObstacleLineWidth,
+                                   palette::ObstacleEdge(), id,
+                                   "scene_obstacle_outline" + suffix);
+    VisualizationPlot::PlotText(obstacle.x, obstacle.y, obstacle.id, 0.08,
+                                Color::Black, id, "scene_obstacle_label" + suffix);
+  }
+  for (const auto& key : visible_obstacles_) {
+    if (current.count(key)) continue;
+    for (const char* ns : {"scene_obstacle_fill", "scene_obstacle_outline",
+                           "scene_obstacle_label"})
+      VisualizationPlot::ClearMarkers(ns + key.first, key.second, key.second);
+  }
+  visible_obstacles_.swap(current);
 }
 
 void SceneVisualizer::QueuePose(const scene::Pose2d& pose,

@@ -98,13 +98,6 @@ class KeyboardSceneEditor:
                 names["obstacles"], type(obstacles).__name__,
             )
             return False
-        if len(obstacles) != 5:
-            rospy.logerr(
-                "Parameter %s must contain exactly 5 obstacles; got %d.",
-                names["obstacles"], len(obstacles),
-            )
-            return False
-
         seen_ids = set()
         for index, obstacle in enumerate(obstacles):
             if not isinstance(obstacle, dict):
@@ -149,7 +142,7 @@ class KeyboardSceneEditor:
             return False
         self._service = rospy.ServiceProxy(SCENE_SERVICE, SetObjectPose)
         rospy.Subscriber(LOCK_TOPIC, Bool, self._locked_callback, queue_size=1)
-        return self._select_object(self._obstacle_ids[0])
+        return self._select_object(self._obstacle_ids[0] if self._obstacle_ids else self._vehicle_id)
 
     @staticmethod
     def _valid_step(value):

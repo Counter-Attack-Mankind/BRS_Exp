@@ -1,3 +1,4 @@
+#include "scene/obstacle_id.h"
 #include "scene/scene_snapshot.h"
 
 #include <cmath>
@@ -84,7 +85,7 @@ bool SceneSnapshot::Validate(const VehicleParameter& vehicle,
   std::unordered_set<std::string> ids;
   for (std::size_t i = 0; i < obstacles.size(); ++i) {
     const auto& obstacle = obstacles[i];
-    if (obstacle.id.empty() || !ids.insert(obstacle.id).second) {
+    if (obstacle.id.empty() || !ids.insert(ObstacleKey(obstacle.id)).second) {
       if (error) *error = "Obstacle IDs must be non-empty and unique";
       return false;
     }

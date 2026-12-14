@@ -1,3 +1,4 @@
+#include "scene/obstacle_id.h"
 #include "scene/scenario_manager.h"
 
 #include <cmath>
@@ -81,7 +82,7 @@ bool ScenarioManager::Load(const ros::NodeHandle& node) {
       return false;
     }
     obstacle.id = static_cast<std::string>(value["id"]);
-    if (obstacle.id.empty() || !obstacle_ids.insert(obstacle.id).second) {
+    if (obstacle.id.empty() || !obstacle_ids.insert(scene::ObstacleKey(obstacle.id)).second) {
       ROS_ERROR("Obstacle IDs must be non-empty and unique");
       return false;
     }
@@ -92,19 +93,6 @@ bool ScenarioManager::Load(const ros::NodeHandle& node) {
       return false;
     }
     obstacles_.push_back(obstacle);
-  }
-
-  if (obstacles_.size() != 5) {
-    ROS_ERROR("Fixed experiment environment requires exactly five obstacles");
-    return false;
-  }
-  for (const auto& obstacle : obstacles_) {
-    if (std::abs(obstacle.length - 0.17) > 1e-12 ||
-        std::abs(obstacle.width - 0.17) > 1e-12) {
-      ROS_ERROR("Obstacle '%s' must be exactly 0.17 m by 0.17 m",
-                obstacle.id.c_str());
-      return false;
-    }
   }
 
   boundary_ = {{bounds_[0], bounds_[2]}, {bounds_[1], bounds_[2]},

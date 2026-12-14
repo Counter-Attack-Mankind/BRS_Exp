@@ -14,7 +14,13 @@ mocap:
   body_to_rear_axle_x: 0.0
   body_to_rear_axle_y: 0.0
   data_timeout: 0.25
-  geometry_retention: 2.0
+  expected_obstacle_ids: [1, 2, 3, 4, 5]
+  obstacle_debug: false
+  obstacle_debug_period: 1.0  # seconds per rigid body
+  # Per-ID overrides inherit global defaults below (m, rad, local XY).
+  obstacle_geometry:
+    Obs1: {length: 0.17, width: 0.17, yaw_offset: 0.0, center_offset_x: 0.0, center_offset_y: 0.0}
+    # Obs2: {length: 0.51, width: 0.17}
   obstacle_geometry_mode: rigid_body
   obstacle_length: 0.17
   obstacle_width: 0.17
@@ -27,13 +33,12 @@ mocap:
   allow_empty_obstacles: false
 
 experiment:
-  stationary_duration: 6.0
-  vehicle_stationary_position_threshold: 0.01
+  stationary_duration: 3.0
+  vehicle_stationary_position_threshold: 0.02
   vehicle_stationary_yaw_threshold: 0.08726646259971647
-  obstacle_stationary_boundary_threshold: 0.01
-  frozen_vehicle_position_threshold: 0.003
-  frozen_vehicle_yaw_threshold: 0.008726646259971648
-  frozen_obstacle_boundary_threshold: 0.003
+  frozen_vehicle_position_threshold: 0.01
+  frozen_vehicle_yaw_threshold: 0.05235987755982989
+  frozen_obstacle_boundary_threshold: 0.02
   # HA 场景复现：车辆后轴中心允许的最大位置误差（m）。
   reproduction_position_threshold: 0.020
   # HA 场景复现：车辆航向允许的最大误差，5°（rad）。

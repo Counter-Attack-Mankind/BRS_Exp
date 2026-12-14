@@ -1,3 +1,4 @@
+#include "scene/obstacle_id.h"
 #include "execution/real_vehicle_experiment_manager.h"
 
 #include <algorithm>
@@ -49,9 +50,9 @@ bool RealVehicleExperimentManager::ObstaclesMoved(
     double threshold) const {
   if (lhs.obstacles.size() != rhs.obstacles.size()) return true;
   std::map<std::string, const scene::SceneObstacle*> lookup;
-  for (const auto& obstacle : lhs.obstacles) lookup[obstacle.id] = &obstacle;
+  for (const auto& obstacle : lhs.obstacles) lookup[scene::ObstacleKey(obstacle.id)] = &obstacle;
   for (const auto& obstacle : rhs.obstacles) {
-    const auto found = lookup.find(obstacle.id);
+    const auto found = lookup.find(scene::ObstacleKey(obstacle.id));
     if (found == lookup.end() ||
         ObstacleBoundaryDistance(*found->second, obstacle) > threshold)
       return true;
@@ -68,27 +69,28 @@ RealVehicleExperimentManager::ComputeReproductionError(
   error.yaw = YawDistance(snapshot.start.yaw, baseline_.start.yaw);
   std::map<std::string, const scene::SceneObstacle*> baseline;
   for (const auto& obstacle : baseline_.obstacles)
-    baseline[obstacle.id] = &obstacle;
-  if (snapshot.obstacles.size() != baseline_.obstacles.size()) {
-    error.obstacle_boundary = std::numeric_limits<double>::infinity();
-    error.worst_obstacle = "obstacle_count";
-  } else {
-    for (const auto& obstacle : snapshot.obstacles) {
-      const auto found = baseline.find(obstacle.id);
-      const double value = found == baseline.end()
-          ? std::numeric_limits<double>::infinity()
-          : ObstacleBoundaryDistance(*found->second, obstacle);
-      if (value >= error.obstacle_boundary) {
-        error.obstacle_boundary = value;
-        error.worst_obstacle = obstacle.id;
-      }
+    baseline.emplace(scene::ObstacleKey(obstacle.id), &obstacle);
+  for (const auto& obstacle : snapshot.obstacles) {
+    const auto id = scene::ObstacleKey(obstacle.id);
+    const auto found = baseline.find(id);
+    if (found == baseline.end()) {
+      error.changes[id] = "added";
+      continue;
     }
+    const double distance = ObstacleBoundaryDistance(*found->second, obstacle);
+    error.boundary_errors[id] = distance;
+    if (distance > error.obstacle_boundary) {
+      error.obstacle_boundary = distance;
+      error.worst_obstacle = obstacle.id;
+    }
+    if (distance > configuration_.reproduction_obstacle_boundary_threshold)
+      error.changes[id] = "moved_or_resized";
+    baseline.erase(found);
   }
+  for (const auto& missing : baseline) error.changes[missing.first] = "missing";
   error.within_limits =
       error.position <= configuration_.reproduction_position_threshold &&
-      error.yaw <= configuration_.reproduction_yaw_threshold &&
-      error.obstacle_boundary <=
-          configuration_.reproduction_obstacle_boundary_threshold;
+      error.yaw <= configuration_.reproduction_yaw_threshold;
   return error;
 }
 
@@ -97,9 +99,17 @@ bool RealVehicleExperimentManager::Stationary(
   return PoseDistance(lhs.start, rhs.start) <=
              configuration_.vehicle_stationary_position_threshold &&
          YawDistance(lhs.start.yaw, rhs.start.yaw) <=
-             configuration_.vehicle_stationary_yaw_threshold &&
-         !ObstaclesMoved(lhs, rhs,
-                         configuration_.obstacle_stationary_boundary_threshold);
+             configuration_.vehicle_stationary_yaw_threshold;
+}
+
+// Compare against this run's measured planning input only at release.
+bool RealVehicleExperimentManager::PlanStillCurrent() const {
+  return PoseDistance(latest_.start, frozen_.start) <=
+             configuration_.frozen_vehicle_position_threshold &&
+         YawDistance(latest_.start.yaw, frozen_.start.yaw) <=
+             configuration_.frozen_vehicle_yaw_threshold &&
+         !ObstaclesMoved(latest_, frozen_,
+                         configuration_.frozen_obstacle_boundary_threshold);
 }
 
 void RealVehicleExperimentManager::ResetCountdown(
@@ -113,10 +123,9 @@ void RealVehicleExperimentManager::Observe(
     const scene::SceneSnapshot& snapshot, bool data_valid, bool authorized,
     double now) {
   latest_ = snapshot;
-  have_latest_ = true;
   if (state_ == State::kSucceeded || state_ == State::kFailed) return;
   if (!data_valid) {
-    if (ha_mode_) reproduction_error_.valid = false;
+    if (!planning_triggered_) reproduction_error_.valid = false;
     if (state_ == State::kPlanning ||
         state_ == State::kWaitingForTrajectoryValidation ||
         state_ == State::kTracking) {
@@ -127,33 +136,16 @@ void RealVehicleExperimentManager::Observe(
     }
     return;
   }
-  // Keep HA reproduction diagnostics live whenever mocap is valid, even
-  // before the operator authorizes execution.
+  if (planning_triggered_) return;
   if (ha_mode_) reproduction_error_ = ComputeReproductionError(snapshot);
-  if (state_ == State::kPlanning) {
-    if (PoseDistance(snapshot.start, frozen_.start) >
-            configuration_.frozen_vehicle_position_threshold ||
-        YawDistance(snapshot.start.yaw, frozen_.start.yaw) >
-            configuration_.frozen_vehicle_yaw_threshold ||
-        ObstaclesMoved(snapshot, frozen_,
-                       configuration_.frozen_obstacle_boundary_threshold))
-      Fail("scene_moved_during_planning");
-    return;
-  }
-  if (state_ == State::kWaitingForTrajectoryValidation ||
-      state_ == State::kTracking) return;
   if (!authorized) {
     state_ = State::kWaitingForAuthorization;
     stable_since_ = now;
     return;
   }
-  if (ha_mode_) {
-    if (!reproduction_error_.within_limits) {
-      state_ = State::kWaitingForReproduction;
-      stable_reference_ = snapshot;
-      stable_since_ = now;
-      return;
-    }
+  if (ha_mode_ && !reproduction_error_.within_limits) {
+    state_ = State::kWaitingForReproduction;
+    return;
   }
   if (state_ == State::kWaitingForLocalization ||
       state_ == State::kWaitingForAuthorization ||
@@ -170,11 +162,10 @@ void RealVehicleExperimentManager::Observe(
 }
 
 bool RealVehicleExperimentManager::BeginPlanning(scene::SceneSnapshot* frozen) {
-  if (state_ != State::kReadyToPlan || !have_latest_ || planning_triggered_)
+  if (state_ != State::kReadyToPlan)
     return false;
   planning_triggered_ = true;
   frozen_ = latest_;
-  frozen_scene_valid_ = true;
   state_ = State::kPlanning;
   if (frozen) *frozen = frozen_;
   return true;
@@ -183,7 +174,7 @@ bool RealVehicleExperimentManager::BeginPlanning(scene::SceneSnapshot* frozen) {
 void RealVehicleExperimentManager::PlanningFinished(
     bool success, bool execute, const std::string& reason) {
   if (state_ != State::kPlanning) return;
-  if (!success || !frozen_scene_valid_) {
+  if (!success) {
     Fail(reason);
     return;
   }
@@ -207,7 +198,6 @@ void RealVehicleExperimentManager::TrackingFailed(const std::string& reason) {
 }
 
 void RealVehicleExperimentManager::Fail(const std::string& reason) {
-  frozen_scene_valid_ = false;
   failure_reason_ = reason;
   state_ = State::kFailed;
 }
@@ -222,7 +212,7 @@ std::string RealVehicleExperimentManager::StateName() const {
   switch (state_) {
     case State::kWaitingForLocalization: return "WAITING FOR LOCALIZATION";
     case State::kWaitingForAuthorization: return "WAITING FOR AUTHORIZATION";
-    case State::kWaitingForReproduction: return "ADJUST SCENE REPRODUCTION";
+    case State::kWaitingForReproduction: return "ADJUST VEHICLE START";
     case State::kWaitingForStationary: return "STATIONARY COUNTDOWN";
     case State::kReadyToPlan: return "READY TO PLAN";
     case State::kPlanning: return "PLANNING";

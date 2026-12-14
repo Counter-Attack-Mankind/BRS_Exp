@@ -13,7 +13,7 @@ class ChassisCommandGuard {
     estop_ = node_.subscribe("/estop", 1,
                              &ChassisCommandGuard::EstopCallback, this);
     output_ = node_.advertise<sandbox_msgs::ChassisCommand>("/chassis", 1,
-                                                            true);
+                                                            false);
     timer_ = node_.createWallTimer(ros::WallDuration(0.05),
                                    &ChassisCommandGuard::Watchdog, this);
     PublishZero();

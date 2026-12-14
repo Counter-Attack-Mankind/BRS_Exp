@@ -8,6 +8,7 @@
 #include <sandbox_msgs/Trajectory.h>
 #include <sandbox_msgs/TrajectoryPoint.h>
 #include <std_msgs/Bool.h>
+#include <std_msgs/String.h>
 
 #include <pocket_planner/planner.hpp>
 
@@ -20,6 +21,7 @@
 #include <fstream>
 #include <iomanip>
 #include <map>
+#include "scene/obstacle_id.h"
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -47,7 +49,6 @@ using Json = nlohmann::json;
 
 namespace {
 
-constexpr std::size_t kRequiredObstacleCount = 5;
 volatile std::sig_atomic_t g_shutdown_requested = 0;
 
 void SignalHandler(int) { g_shutdown_requested = 1; }
@@ -156,6 +157,12 @@ class RealVehicleNode {
     authorization_subscriber_ = private_.subscribe(
         "/execution_enable", 1, &RealVehicleNode::AuthorizationCallback,
         this);
+    raw_subscriber_ = private_.subscribe(
+        "/chassis_raw", 50, &RealVehicleNode::RawCallback, this);
+    diagnostics_subscriber_ = private_.subscribe(
+        "/chassis/diagnostics", 100, &RealVehicleNode::DiagnosticCallback, this);
+    fault_subscriber_ = private_.subscribe(
+        "/chassis/fault", 1, &RealVehicleNode::FaultCallback, this);
     command_subscriber_ = private_.subscribe(
         "/chassis", 50, &RealVehicleNode::CommandCallback, this);
     timer_ = private_.createTimer(ros::Duration(0.02),
@@ -295,9 +302,6 @@ class RealVehicleNode {
     private_.param("experiment/vehicle_stationary_yaw_threshold",
                    c.vehicle_stationary_yaw_threshold,
                    c.vehicle_stationary_yaw_threshold);
-    private_.param("experiment/obstacle_stationary_boundary_threshold",
-                   c.obstacle_stationary_boundary_threshold,
-                   c.obstacle_stationary_boundary_threshold);
     private_.param("experiment/frozen_vehicle_position_threshold",
                    c.frozen_vehicle_position_threshold,
                    c.frozen_vehicle_position_threshold);
@@ -362,18 +366,16 @@ class RealVehicleNode {
         return false;
       }
       baseline_ = FromStoredScene(stored);
-      if (baseline_.obstacles.size() != kRequiredObstacleCount) {
-        ROS_ERROR("Paired scene must contain exactly five obstacles");
-        return false;
-      }
     }
     return true;
   }
 
   Json MakeRequest(const scene::SceneSnapshot& snapshot) const {
-    Json obstacles = Json::array();
-    for (const auto& obstacle : snapshot.obstacles)
+    Json obstacles = Json::array(), identities = Json::array();
+    for (const auto& obstacle : snapshot.obstacles) {
       obstacles.push_back(Polygon(obstacle));
+      identities.push_back({{"id", scene::ObstacleId(obstacle.id)}, {"name", obstacle.id}});
+    }
     return {
         {"schema_version", 1},
         {"frame_id", snapshot.frame_id},
@@ -382,6 +384,7 @@ class RealVehicleNode {
                        {snapshot.bounds[1], snapshot.bounds[3]},
                        {snapshot.bounds[0], snapshot.bounds[3]}}},
         {"obstacles", obstacles},
+        {"obstacle_identities", identities},
         {"start", {snapshot.start.x, snapshot.start.y, snapshot.start.yaw}},
         {"goal", {snapshot.goal.x, snapshot.goal.y, snapshot.goal.yaw}},
         {"vehicle", {{"wheelbase", vehicle_.wheel_base},
@@ -469,7 +472,18 @@ class RealVehicleNode {
         << "obstacle_boundary_error: " << value.obstacle_boundary << '\n'
         << "obstacle_boundary_threshold: "
         << manager_configuration_.reproduction_obstacle_boundary_threshold
-        << '\n' << "worst_obstacle: " << value.worst_obstacle << '\n';
+        << '\n' << "worst_obstacle: " << value.worst_obstacle << '\n'
+        << "strict_same_scene: " << std::boolalpha << value.changes.empty() << '\n'
+        << "boundary_errors_m: " << Json(value.boundary_errors).dump() << '\n'
+        << "changes: " << Json(value.changes).dump() << '\n';
+    for (const auto& item : value.changes) {
+      const auto it = value.boundary_errors.find(item.first);
+      const auto delta = it == value.boundary_errors.end()
+          ? "N/A" : std::to_string(it->second) + " m";
+      ROS_WARN("HA non-strict comparison: obstacle ID %s %s, boundary error %s",
+               item.first.c_str(), item.second.c_str(), delta.c_str());
+    }
+    if (!out.flush()) throw std::runtime_error("Cannot save reproduction errors");
   }
 
   void SavePlanningResult(const PlanningResult& result) const {
@@ -507,7 +521,7 @@ class RealVehicleNode {
     message.target = vehicle_id_;
     message.task_id = static_cast<std::uint32_t>(scene_id_);
     message.result_directory = result_directory_;
-    message.obstacle_count = static_cast<int>(kRequiredObstacleCount);
+    message.obstacle_count = static_cast<int>(last_status_.obstacle_count);
     for (std::size_t i = 0; i < result.trajectory.size(); ++i) {
       const auto& source = result.trajectory[i];
       sandbox_msgs::TrajectoryPoint point;
@@ -548,6 +562,14 @@ class RealVehicleNode {
       Finalize(false, manager_->failure_reason());
       return;
     }
+    raw_log_.open(result_directory_ + "/raw_commands.csv");
+    driver_log_.open(result_directory_ + "/chassis_diagnostics.csv");
+    if (!raw_log_ || !driver_log_) ROS_ERROR("Cannot open command diagnostics");
+    raw_log_ << "stamp,target,throttle,steering\n" << std::setprecision(17);
+    driver_log_ << "driver_stamp,target,throttle,steering,speed_cm_s,angle_deg,"
+                   "payload_bytes,proto_result,serial_bytes,write_calls,zero_writes,"
+                   "fault_errno,rx_bytes_total,last_proto_read,rx_errors_total,"
+                   "feedback_count,feedback_cm_s,send_end_stamp\n";
     task_started_ = true;
     vehicle_id_ = last_status_.vehicle_id;
     if (!logger_.Start(result_directory_, scene_id_, vehicle_id_, &error)) {
@@ -585,18 +607,6 @@ class RealVehicleNode {
       Finalize(false, result->error);
       return;
     }
-    if (!authorized_) {
-      manager_->PlanningFinished(false, false,
-                                 "authorization_revoked_during_planning");
-      Finalize(false, manager_->failure_reason());
-      return;
-    }
-    if (last_status_.vehicle_id != vehicle_id_) {
-      manager_->PlanningFinished(false, false,
-                                 "vehicle_id_changed_during_planning");
-      Finalize(false, manager_->failure_reason());
-      return;
-    }
     std::string chain_error;
     if (!ControlChainReady(&chain_error)) {
       manager_->PlanningFinished(false, false,
@@ -615,6 +625,10 @@ class RealVehicleNode {
   }
 
   bool ControlChainReady(std::string* error) const {
+    if (serial_fault_) {
+      if (error) *error = "serial_fault_restart_required";
+      return false;
+    }
     if (!control_chain_enabled_) {
       if (error) *error = "disabled_by_launch";
       return false;
@@ -636,10 +650,12 @@ class RealVehicleNode {
       if (error) *error = "estop_chain_incomplete";
       return false;
     }
-    // This node also subscribes to /chassis for logging. A second subscriber
-    // is therefore the physical chassis driver when it is required.
+    // A topic monitor also counts as a subscriber. Require the driver
+    // diagnostic publishers too. This only checks the ROS graph.
     if (require_chassis_driver_ &&
-        direct_stop_publisher_.getNumSubscribers() < 2) {
+        (direct_stop_publisher_.getNumSubscribers() < 2 ||
+         diagnostics_subscriber_.getNumPublishers() == 0 ||
+         fault_subscriber_.getNumPublishers() == 0)) {
       if (error) *error = "physical_chassis_driver_missing";
       return false;
     }
@@ -686,12 +702,14 @@ class RealVehicleNode {
         state == execution::RealVehicleExperimentManager::State::
                      kWaitingForTrajectoryValidation) {
       std::string error;
-      if (!last_status_.ready || last_status_.vehicle_id != vehicle_id_ ||
-          last_status_.obstacle_count != kRequiredObstacleCount ||
-          !ControlChainReady(&error)) {
-        manager_->TrackingFailed(
-            error.empty() ? "scene_or_vehicle_invalid_before_execution"
-                          : "control_chain_lost_before_execution:" + error);
+      if (!last_status_.ready || last_status_.vehicle_id != vehicle_id_)
+        error = "mocap_invalid_before_execution";
+      else if (!manager_->PlanStillCurrent())
+        error = "vehicle_or_obstacles_moved_since_current_plan";
+      else if (!ControlChainReady(&error))
+        error = "control_chain_lost_before_execution:" + error;
+      if (!error.empty()) {
+        manager_->TrackingFailed(error);
         PublishSafetyHold();
         Finalize(false, manager_->failure_reason());
         return;
@@ -724,6 +742,28 @@ class RealVehicleNode {
     } else {
       AppendEvent("tracking_status:" + message->reason);
     }
+  }
+
+  void RawCallback(const sandbox_msgs::ChassisCommand::ConstPtr& msg) {
+    if (task_started_ && !terminal_written_ && raw_log_)
+      raw_log_ << ros::Time::now().toSec() << ',' << msg->target << ','
+               << msg->throttle << ',' << msg->steering << std::endl;
+  }
+
+  void DiagnosticCallback(const std_msgs::String::ConstPtr& msg) {
+    if (task_started_ && driver_log_ &&
+        (!terminal_written_ || ros::WallTime::now() < diagnostic_deadline_))
+      driver_log_ << msg->data << std::endl;
+  }
+
+  void FaultCallback(const std_msgs::String::ConstPtr& msg) {
+    serial_fault_ = true;
+    authorized_ = false;
+    PublishSafetyHold();
+    ROS_ERROR("Chassis fault: %s. Restart required.", msg->data.c_str());
+    if (!task_started_ || terminal_written_) return;
+    manager_->Fail("serial_fault:" + msg->data);
+    Finalize(false, manager_->failure_reason());
   }
 
   void CommandCallback(const sandbox_msgs::ChassisCommand::ConstPtr& message) {
@@ -773,11 +813,7 @@ class RealVehicleNode {
       object.header.stamp = ros::Time::now();
       object.header.frame_id = frame_id_;
       object.type = sandbox_msgs::AprilObject::OBSTACLE;
-      try {
-        object.id = std::stoi(obstacle.id.substr(obstacle.id.find_last_of('_') + 1));
-      } catch (...) {
-        object.id = 0;
-      }
+      object.id = scene::ObstacleId(obstacle.id);
       object.x = obstacle.x;
       object.y = obstacle.y;
       object.yaw = obstacle.yaw;
@@ -832,8 +868,7 @@ class RealVehicleNode {
   void PublishVisualization(const scene::SceneSnapshot& snapshot,
                             double now) {
     scene_visualizer_.QueueMap(snapshot);
-    for (std::size_t i = 0; i < snapshot.obstacles.size(); ++i)
-      scene_visualizer_.QueueObstacle(snapshot.obstacles[i], i);
+    scene_visualizer_.QueueObstacles(snapshot);
     scene_visualizer_.QueueGoal(goal_);
     if (planner_ == "HA") scene_visualizer_.QueueStart(baseline_.start, true);
     const std::string vehicle_label = last_status_.vehicle_id >= 0
@@ -864,6 +899,17 @@ class RealVehicleNode {
         << manager_->stationary_remaining(now) << " s";
     }
 
+    label << "\n" << manager_->StateName();
+    const auto& e = manager_->reproduction_error();
+    if (planner_ == "HA" && e.valid && !task_started_) {
+      label << std::fixed << std::setprecision(3)
+            << "\nStart error " << e.position << " m / " << e.yaw << " rad";
+      if (!e.changes.empty()) label << " | non-strict";
+      if (!e.within_limits)
+        ROS_WARN_THROTTLE(2, "HA start: %.4f / %.4f m, %.4f / %.4f rad",
+                          e.position, manager_configuration_.reproduction_position_threshold,
+                          e.yaw, manager_configuration_.reproduction_yaw_threshold);
+    }
     scene_visualizer_.QueuePlanningStage(bounds_, label.str());
 
     swept_area_visualizer_.QueueDirtyMarkers();
@@ -881,19 +927,19 @@ class RealVehicleNode {
     scene::SceneSnapshot snapshot;
     scene::MocapSceneProvider::Status status;
     mocap_.Snapshot(&snapshot, &status);
-    last_status_ = status;
     snapshot.task_id = scene_id_;
     snapshot.frame_id = frame_id_;
     snapshot.bounds = bounds_;
     snapshot.goal = goal_;
-    const bool valid = status.ready &&
-                       status.obstacle_count == kRequiredObstacleCount &&
-                       snapshot.obstacles.size() == kRequiredObstacleCount;
+    if (task_started_ && status.ready && status.vehicle_id != vehicle_id_) {
+      status.ready = false;
+      status.message = "vehicle ID changed";
+    }
+    last_status_ = status;
+    const bool valid = status.ready;
     PublishObjects(snapshot, status);
     const double now = ros::Time::now().toSec();
     manager_->Observe(snapshot, valid, authorized_, now);
-    // A completed worker result is intentionally consumed only after the
-    // newest mocap sample has revalidated the frozen planning scene.
     HandlePlanningCompletion();
     if (manager_->state() == execution::RealVehicleExperimentManager::State::
                                  kWaitingForTrajectoryValidation &&
@@ -925,9 +971,13 @@ class RealVehicleNode {
         BeginPlanning(frozen);
       }
     }
+    if (manager_->state() ==
+        execution::RealVehicleExperimentManager::State::kWaitingForStationary)
+      ROS_INFO_THROTTLE(1, "Waiting for stationary vehicle: %.1f s remaining",
+                        manager_->stationary_remaining(now));
     if (!valid) {
       ROS_WARN_THROTTLE(2.0,
-          "Mocap not ready: %s (need exactly five fresh obstacles; found %zu)",
+          "Mocap not ready: %s (fresh obstacles=%zu)",
           status.message.c_str(), status.obstacle_count);
     }
   }
@@ -960,6 +1010,12 @@ class RealVehicleNode {
              ? 0.0 : (ros::Time::now() - tracking_started_at_).toSec()},
         {"mocap_tracking_start", mocap_tracking_start_},
         {"mocap_tracking_end", mocap_tracking_end_}};
+    if (planner_ == "HA" && manager_) {
+      const auto& e = manager_->reproduction_error();
+      summary["strict_same_scene"] = e.valid && e.within_limits && e.changes.empty();
+      summary["obstacle_changes"] = e.changes;
+      summary["obstacle_boundary_errors_m"] = e.boundary_errors;
+    }
     std::ofstream(fs::path(result_directory_) / "summary.json")
         << std::setw(2) << summary << '\n';
   }
@@ -968,6 +1024,7 @@ class RealVehicleNode {
     record_closed_loop_history_ = false;
     if (terminal_written_) return;
     terminal_written_ = true;
+    diagnostic_deadline_ = ros::WallTime::now() + ros::WallDuration(0.5);
     PublishSafetyHold();
     logger_.Stop();
     AppendEvent(std::string("terminal success=") +
@@ -987,6 +1044,10 @@ class RealVehicleNode {
   ros::Publisher direct_stop_publisher_;
   ros::Publisher path_publisher_;
   ros::Subscriber tracking_subscriber_, authorization_subscriber_;
+  ros::Subscriber raw_subscriber_, diagnostics_subscriber_, fault_subscriber_;
+  std::ofstream raw_log_, driver_log_;
+  ros::WallTime diagnostic_deadline_;
+  bool serial_fault_ = false;
   ros::Subscriber command_subscriber_;
   ros::Timer timer_;
   scene::MocapSceneProvider mocap_;

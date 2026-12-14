@@ -1,5 +1,7 @@
+#include "scene/obstacle_id.h"
 #include "scene/scene_storage.h"
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 
@@ -42,6 +44,7 @@ bool SceneStorage::Save(const std::string& file, const SceneSnapshot& snapshot,
     root["map"]["y_max"] = snapshot.bounds[3];
     root["start"] = WritePose(snapshot.start);
     root["goal"] = WritePose(snapshot.goal);
+    scene::CheckObstacleIds(snapshot.obstacles);
     root["obstacles"] = YAML::Node(YAML::NodeType::Sequence);
     for (const auto& obstacle : snapshot.obstacles) {
       YAML::Node value;
@@ -102,8 +105,13 @@ bool SceneStorage::Load(const std::string& file, SceneSnapshot* snapshot,
       obstacle.yaw = item["yaw"].as<double>();
       obstacle.length = item["length"].as<double>();
       obstacle.width = item["width"].as<double>();
+      if (!std::isfinite(obstacle.x) || !std::isfinite(obstacle.y) || !std::isfinite(obstacle.yaw) ||
+          !std::isfinite(obstacle.length) || !std::isfinite(obstacle.width) ||
+          obstacle.length <= 0 || obstacle.width <= 0)
+        throw std::runtime_error("Invalid geometry: " + obstacle.id);
       value.obstacles.push_back(obstacle);
     }
+    CheckObstacleIds(value.obstacles);
     *snapshot = std::move(value);
     return true;
   } catch (const std::exception& exception) {

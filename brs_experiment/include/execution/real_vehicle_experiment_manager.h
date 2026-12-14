@@ -26,7 +26,6 @@ class RealVehicleExperimentManager {
     double stationary_duration = 3.0;
     double vehicle_stationary_position_threshold = 0.002;
     double vehicle_stationary_yaw_threshold = 0.008726646259971648;
-    double obstacle_stationary_boundary_threshold = 0.002;
     double frozen_vehicle_position_threshold = 0.003;
     double frozen_vehicle_yaw_threshold = 0.008726646259971648;
     double frozen_obstacle_boundary_threshold = 0.003;
@@ -40,6 +39,8 @@ class RealVehicleExperimentManager {
     double yaw = 0.0;
     double obstacle_boundary = 0.0;
     std::string worst_obstacle;
+    std::map<std::string, double> boundary_errors;
+    std::map<std::string, std::string> changes;
     bool valid = false;
     bool within_limits = false;
   };
@@ -64,7 +65,7 @@ class RealVehicleExperimentManager {
 
   State state() const { return state_; }
   bool planning_triggered() const { return planning_triggered_; }
-  bool frozen_scene_valid() const { return frozen_scene_valid_; }
+  bool PlanStillCurrent() const;
   double stationary_remaining(double now) const;
   const std::string& failure_reason() const { return failure_reason_; }
   const ReproductionError& reproduction_error() const {
@@ -90,9 +91,7 @@ class RealVehicleExperimentManager {
   scene::SceneSnapshot stable_reference_;
   scene::SceneSnapshot frozen_;
   State state_ = State::kWaitingForLocalization;
-  bool have_latest_ = false;
   bool planning_triggered_ = false;
-  bool frozen_scene_valid_ = false;
   double stable_since_ = 0.0;
   std::string failure_reason_;
   ReproductionError reproduction_error_;

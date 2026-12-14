@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 2.8.3)
 project(chassis)
 
 ## Compile as C++11, supported in ROS Kinetic and newer
-add_compile_options(-std=c++11)
+add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-std=c++11>)
 
 ## Find catkin macros and libraries
 ## if COMPONENTS list like find_package(catkin REQUIRED COMPONENTS xyz)
@@ -70,4 +70,15 @@ target_link_libraries(steering_limit_calibration_node
   ${catkin_LIBRARIES}
 )
 target_link_libraries(chassis_command_guard_node ${catkin_LIBRARIES})
-target_link_libraries(${PROJECT_NAME}_node ${catkin_LIBRARIES} tinyprotocol)
+# Use matching headers and implementation from the BME archive. Some
+# workstations have only the system headers or a differently named library.
+set(tiny_dir "${CMAKE_CURRENT_BINARY_DIR}/tinyproto-stable")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E tar xf
+  "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tinyproto.zip"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" RESULT_VARIABLE tiny_result)
+if(NOT tiny_result EQUAL 0)
+  message(FATAL_ERROR "Cannot extract bundled TinyProtocol")
+endif()
+add_subdirectory("${tiny_dir}" "${CMAKE_CURRENT_BINARY_DIR}/tiny_build")
+target_include_directories(chassis_node BEFORE PRIVATE "${tiny_dir}/src")
+target_link_libraries(chassis_node ${catkin_LIBRARIES} tinyproto)

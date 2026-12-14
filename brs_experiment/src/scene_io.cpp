@@ -1,8 +1,9 @@
+#include "scene/obstacle_id.h"
 #include "brs_experiment/scene_io.hpp"
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
-#include <cmath>
 #include <yaml-cpp/yaml.h>
 
 namespace brs_experiment {
@@ -40,17 +41,19 @@ bool LoadScene(const std::string& file, Scene* scene, std::string* error) {
         throw std::runtime_error("obstacles must be a sequence");
       for (const auto& item : root["obstacles"]) {
         Obstacle o;
-        o.id = item["id"] ? item["id"].as<std::string>() :
-                            "box_" + std::to_string(value.obstacles.size() + 1);
+        o.id = item["id"].as<std::string>();
         o.x = item["x"].as<double>(); o.y = item["y"].as<double>();
         o.yaw = item["yaw"].as<double>();
         o.length = item["length"].as<double>();
         o.width = item["width"].as<double>();
-        if (o.length <= 0.0 || o.width <= 0.0)
-          throw std::runtime_error("obstacle dimensions must be positive");
+        if (!std::isfinite(o.x) || !std::isfinite(o.y) || !std::isfinite(o.yaw) ||
+            !std::isfinite(o.length) || !std::isfinite(o.width) ||
+            o.length <= 0 || o.width <= 0)
+          throw std::runtime_error("Invalid geometry: " + o.id);
         value.obstacles.push_back(o);
       }
     }
+    scene::CheckObstacleIds(value.obstacles);
     constexpr double kGoalYaw = -1.5707963267948966;
     if (std::abs(value.bounds[0]) > 1e-12 ||
         std::abs(value.bounds[1] - 2.5) > 1e-12 ||
@@ -60,12 +63,6 @@ bool LoadScene(const std::string& file, Scene* scene, std::string* error) {
         std::abs(value.goal.y - 4.4385) > 1e-12 ||
         std::abs(value.goal.yaw - kGoalYaw) > 1e-12)
       throw std::runtime_error("scene does not use the fixed bounds and goal");
-    if (value.obstacles.size() != 5)
-      throw std::runtime_error("scene must contain exactly five obstacles");
-    for (const auto& obstacle : value.obstacles)
-      if (std::abs(obstacle.length - 0.17) > 1e-12 ||
-          std::abs(obstacle.width - 0.17) > 1e-12)
-        throw std::runtime_error("all obstacles must be 0.17 m by 0.17 m");
     *scene = std::move(value);
     return true;
   } catch (const std::exception& e) {
@@ -83,6 +80,7 @@ bool SaveScene(const std::string& file, const Scene& scene, std::string* error) 
     root["map"]["x_min"] = scene.bounds[0]; root["map"]["x_max"] = scene.bounds[1];
     root["map"]["y_min"] = scene.bounds[2]; root["map"]["y_max"] = scene.bounds[3];
     root["start"] = WritePose(scene.start); root["goal"] = WritePose(scene.goal);
+    scene::CheckObstacleIds(scene.obstacles);
     root["obstacles"] = YAML::Node(YAML::NodeType::Sequence);
     for (const auto& o : scene.obstacles) {
       YAML::Node n; n["id"] = o.id; n["x"] = o.x; n["y"] = o.y;

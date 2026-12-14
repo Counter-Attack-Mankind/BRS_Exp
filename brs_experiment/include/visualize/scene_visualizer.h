@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <array>
 #include <string>
+#include <set>
 
 #include <ros/ros.h>
 
@@ -27,8 +28,7 @@ class SceneVisualizer {
 
   void QueueScene(const scene::SceneSnapshot& snapshot) const;
   void QueueMap(const scene::SceneSnapshot& snapshot) const;
-  void QueueObstacle(const scene::SceneObstacle& obstacle,
-                     std::size_t index) const;
+  void QueueObstacles(const scene::SceneSnapshot& snapshot) const;
   void QueueStart(const scene::Pose2d& start, bool locked = false) const;
   void QueueVehicle(const scene::Pose2d& pose,
                     const std::string& label) const;
@@ -58,6 +58,7 @@ class SceneVisualizer {
   void QueuePose(const scene::Pose2d& pose, const std::string& role,
                  const std::string& label, const Color& color) const;
 
+  mutable std::set<std::pair<std::string, int>> visible_obstacles_;
   VehicleParameter vehicle_;
 };
 

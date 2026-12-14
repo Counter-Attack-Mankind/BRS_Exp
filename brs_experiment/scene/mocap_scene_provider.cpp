@@ -1,3 +1,4 @@
+#include "scene/obstacle_id.h"
 #include "scene/mocap_scene_provider.h"
 
 #include <algorithm>
@@ -134,8 +135,6 @@ bool MocapSceneProvider::Initialize(ros::NodeHandle& node,
   node.param("mocap/body_to_rear_axle_x", body_to_rear_x_, body_to_rear_x_);
   node.param("mocap/body_to_rear_axle_y", body_to_rear_y_, body_to_rear_y_);
   node.param("mocap/data_timeout", data_timeout_, data_timeout_);
-  node.param("mocap/geometry_retention", geometry_retention_,
-             geometry_retention_);
   node.param("mocap/obstacle_padding", obstacle_padding_, obstacle_padding_);
   node.param("mocap/obstacle_geometry_mode", obstacle_geometry_mode_,
              obstacle_geometry_mode_);
@@ -171,6 +170,42 @@ bool MocapSceneProvider::Initialize(ros::NodeHandle& node,
     ROS_ERROR("Invalid mocap scale, timeout, or obstacle geometry parameters");
     return false;
   }
+  node.param("mocap/obstacle_debug", debug_, false);
+  node.param("mocap/obstacle_debug_period", debug_period_, 1.0);
+  XmlRpc::XmlRpcValue ids;
+  if (!node.getParam("mocap/expected_obstacle_ids", ids) ||
+      ids.getType() != XmlRpc::XmlRpcValue::TypeArray ||
+      (ids.size() == 0 && !allow_empty_obstacles_) ||
+      !std::isfinite(debug_period_) || debug_period_ <= 0) {
+    ROS_ERROR("Check mocap/expected_obstacle_ids and obstacle_debug_period");
+    return false;
+  }
+  for (int i = 0; i < ids.size(); ++i) {
+    if (ids[i].getType() != XmlRpc::XmlRpcValue::TypeInt) {
+      ROS_ERROR("Expected obstacle IDs must be integers");
+      return false;
+    }
+    const int id = static_cast<int>(ids[i]);
+    if (id < 0 || id == std::numeric_limits<int>::max() ||
+        !expected_.insert(id).second) {
+      ROS_ERROR("Invalid or duplicate expected obstacle ID %d", id);
+      return false;
+    }
+    Geometry g{obstacle_length_, obstacle_width_, obstacle_yaw_offset_,
+               obstacle_center_offset_x_, obstacle_center_offset_y_};
+    const auto prefix = "mocap/obstacle_geometry/Obs" + std::to_string(id) + "/";
+    auto load = [&](const std::string& field, double& value) {
+      return !node.hasParam(prefix + field) ||
+          (node.getParam(prefix + field, value) && std::isfinite(value));
+    };
+    if (!load("length", g.length) || !load("width", g.width) ||
+        !load("yaw_offset", g.yaw) || !load("center_offset_x", g.x) ||
+        !load("center_offset_y", g.y) || g.length <= 0 || g.width <= 0) {
+      ROS_ERROR("Invalid geometry for Obs%d", id);
+      return false;
+    }
+    geometry_[id] = g;
+  }
   discovery_timer_ = node.createTimer(ros::Duration(0.5),
       &MocapSceneProvider::DiscoverTopics, this);
   geometry_timer_ = node.createTimer(ros::Duration(0.02),
@@ -190,7 +225,7 @@ void MocapSceneProvider::DiscoverTopics(const ros::TimerEvent&) {
   const std::regex obstacle_pattern(
       ".*/Obstacle([0-9]+)_Marker([0-9]+)/pose$");
   const std::regex obstacle_body_pattern(
-      ".*/(Obstacle|Obs)([0-9]+)/pose$");
+      ".*/(Obs(?:tacle)?[0-9]+)/pose$", std::regex::icase);
   std::lock_guard<std::mutex> lock(mutex_);
   for (const auto& topic : topics) {
     if (topic.datatype != "geometry_msgs/PoseStamped" ||
@@ -218,13 +253,15 @@ void MocapSceneProvider::DiscoverTopics(const ros::TimerEvent&) {
       ROS_INFO("Discovered mocap vehicle %d on %s", id, topic.name.c_str());
     } else if (obstacle_geometry_mode_ == "rigid_body" &&
                std::regex_match(topic.name, match, obstacle_body_pattern)) {
-      const int obstacle_id = std::stoi(match[2]);
-      obstacles_[obstacle_id];
+      const int obstacle_id = ObstacleId(match[1]);
+      if (obstacle_id < 0) {
+        ROS_ERROR_THROTTLE(2, "Out-of-range obstacle ID on %s", topic.name.c_str());
+      }
       subscribers_[topic.name] =
           ros::NodeHandle().subscribe<geometry_msgs::PoseStamped>(
               topic.name, 1,
               boost::bind(&MocapSceneProvider::ObstacleCallback, this,
-                          obstacle_id, _1));
+                          obstacle_id, topic.name, _1));
       ++revision_;
       ROS_INFO("Discovered obstacle %d rigid body on %s", obstacle_id,
                topic.name.c_str());
@@ -244,11 +281,11 @@ void MocapSceneProvider::DiscoverTopics(const ros::TimerEvent&) {
 }
 
 void MocapSceneProvider::ObstacleCallback(
-    int obstacle_id,
+    int obstacle_id, const std::string& topic,
     const geometry_msgs::PoseStamped::ConstPtr& message) {
   if (!message || !FinitePose(*message)) return;
   std::lock_guard<std::mutex> lock(mutex_);
-  auto& sample = obstacles_[obstacle_id].rigid_body;
+  auto& sample = obstacles_[obstacle_id].bodies[topic];
   sample.pose = *message;
   sample.received = ros::Time::now();
   sample.seen = true;
@@ -329,11 +366,35 @@ Pose2d MocapSceneProvider::TransformVehicle(
 
 void MocapSceneProvider::RefreshGeometry(const ros::Time& now) {
   std::lock_guard<std::mutex> lock(mutex_);
+  identity_error_.clear();
   for (auto& entry : obstacles_) {
     if (obstacle_geometry_mode_ == "rigid_body") {
-      const auto& sample = entry.second.rigid_body;
-      if (!sample.seen || (now - sample.received).toSec() > data_timeout_)
+      const auto& bodies = entry.second.bodies;
+      auto active = bodies.end();
+      for (auto it = bodies.begin(); it != bodies.end(); ++it) {
+        if (!it->second.seen || (now - it->second.received).toSec() > data_timeout_)
+          continue;
+        if (active != bodies.end()) {
+          identity_error_ = "duplicate ID " + std::to_string(entry.first) +
+              " on " + active->first + " and " + it->first;
+          active = bodies.end();
+          break;
+        }
+        active = it;
+      }
+      if (active == bodies.end() || !expected_.count(entry.first))
+        entry.second.has_geometry = false;
+      if (active == bodies.end()) continue;
+      const auto& sample = active->second;
+      const auto& topic = active->first;
+      const auto end = topic.rfind('/');
+      const auto start = topic.rfind('/', end - 1) + 1;
+      const auto name = topic.substr(start, end - start);
+      if (!expected_.count(entry.first)) {
+        identity_error_ = "unexpected obstacle " + name;
         continue;
+      }
+      const auto& g = geometry_.at(entry.first);
       const auto rigid_center = TransformPoint(sample.pose.pose.position.x,
                                                sample.pose.pose.position.y);
       const double rigid_yaw = common::math::NormalizeAngle(
@@ -341,22 +402,27 @@ void MocapSceneProvider::RefreshGeometry(const ros::Time& now) {
       const double c = std::cos(rigid_yaw);
       const double s = std::sin(rigid_yaw);
       SceneObstacle geometry;
-      geometry.id = "obstacle_" + std::to_string(entry.first);
-      geometry.x = rigid_center.x() + c * obstacle_center_offset_x_ -
-                   s * obstacle_center_offset_y_;
-      geometry.y = rigid_center.y() + s * obstacle_center_offset_x_ +
-                   c * obstacle_center_offset_y_;
-      geometry.yaw = common::math::NormalizeAngle(
-          rigid_yaw + obstacle_yaw_offset_);
-      geometry.length = obstacle_length_;
-      geometry.width = obstacle_width_;
+      geometry.id = name;
+      geometry.x = rigid_center.x() + c * g.x - s * g.y;
+      geometry.y = rigid_center.y() + s * g.x + c * g.y;
+      geometry.yaw = common::math::NormalizeAngle(rigid_yaw + g.yaw);
+      geometry.length = g.length;
+      geometry.width = g.width;
+      if (debug_ && (now - entry.second.last_log).toSec() >= debug_period_) {
+        const auto& q = sample.pose.pose.orientation;
+        ROS_INFO("[Obs] %s id=%d center=(%.4f,%.4f) q_xyzw=(%.5f,%.5f,%.5f,%.5f) "
+                 "raw_yaw=%.5f final_yaw=%.5f LxW=%.3fx%.3f",
+                 name.c_str(), entry.first, geometry.x, geometry.y, q.x, q.y,
+                 q.z, q.w, PoseYaw(sample.pose), geometry.yaw, g.length, g.width);
+        entry.second.last_log = now;
+      }
       const bool changed = !entry.second.has_geometry ||
           std::hypot(geometry.x - entry.second.last_geometry.x,
                      geometry.y - entry.second.last_geometry.y) > 1e-4 ||
           std::abs(common::math::NormalizeAngle(
               geometry.yaw - entry.second.last_geometry.yaw)) > 1e-3;
       entry.second.last_geometry = geometry;
-      entry.second.last_geometry_time = now;
+      entry.second.last_geometry_time = sample.received;
       entry.second.has_geometry = true;
       if (changed) ++revision_;
       continue;
@@ -429,39 +495,24 @@ MocapSceneProvider::Status MocapSceneProvider::StatusLocked(
     }
     status.vehicle_fresh = rear_marker_fresh;
   }
-  bool all_fresh = allow_empty_obstacles_ && obstacles_.empty();
-  if (!obstacles_.empty()) all_fresh = true;
-  for (const auto& obstacle : obstacles_) {
-    all_fresh = all_fresh && obstacle.second.has_geometry &&
-        (now - obstacle.second.last_geometry_time).toSec() <= data_timeout_;
+  std::set<int> missing = expected_;
+  std::string problem = identity_error_;
+  for (const auto& item : obstacles_) {
+    if (!item.second.has_geometry ||
+        (now - item.second.last_geometry_time).toSec() > data_timeout_) continue;
+    ++status.obstacle_count;
+    if (!missing.erase(item.first))
+      problem += " unexpected ID " + std::to_string(item.first);
   }
-  status.obstacle_count = obstacles_.size();
-  status.obstacles_fresh = all_fresh;
+  for (int id : missing) problem += " missing/stale ID " + std::to_string(id);
+  status.obstacles_fresh = problem.empty();
   status.ready = status.vehicle_fresh && status.obstacles_fresh;
   if (vehicles_.empty()) status.message = "waiting for VehicleN/pose topic";
   else if (fresh_vehicle_count > 1) status.message =
       "multiple fresh VehicleN topics found; exactly one vehicle is required";
   else if (vehicle_id < 0) status.message = "vehicle pose is stale";
-  else if (!status.vehicle_fresh) status.message = "vehicle pose is stale";
-  else if (obstacles_.empty()) status.message = allow_empty_obstacles_
-      ? "confirmed obstacle-free mocap scene"
-      : (obstacle_geometry_mode_ == "rigid_body"
-             ? "waiting for ObstacleN/pose or ObsN/pose topics"
-             : "waiting for ObstacleN_MarkerM topics");
-  else if (!status.obstacles_fresh) {
-    bool beyond_retention = false;
-    for (const auto& obstacle : obstacles_) {
-      beyond_retention = beyond_retention ||
-          (obstacle.second.has_geometry &&
-           (now - obstacle.second.last_geometry_time).toSec() >
-               geometry_retention_);
-    }
-    status.message = beyond_retention
-        ? "obstacle stale; last geometry shown for safety only"
-        : (obstacle_geometry_mode_ == "rigid_body"
-               ? "obstacle rigid-body pose is invalid or stale"
-               : "obstacle markers are incomplete or stale");
-  }
+  else if (!status.vehicle_fresh) status.message = "vehicle rear marker missing or stale";
+  else if (!problem.empty()) status.message = problem;
   else status.message = "mocap scene ready";
   return status;
 }
@@ -485,10 +536,8 @@ bool MocapSceneProvider::Snapshot(SceneSnapshot* snapshot,
                                        vehicle->second.pose, now);
   snapshot->obstacles.clear();
   for (const auto& obstacle : obstacles_) {
-    if (!obstacle.second.has_geometry) continue;
-    // Retain the last known geometry through occlusions. Readiness is false
-    // while stale, so retained obstacles remain visible but motion is
-    // inhibited instead of silently treating them as absent.
+    if (!obstacle.second.has_geometry ||
+        (now - obstacle.second.last_geometry_time).toSec() > data_timeout_) continue;
     snapshot->obstacles.push_back(obstacle.second.last_geometry);
   }
   return current.ready;

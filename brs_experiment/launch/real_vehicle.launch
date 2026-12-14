@@ -25,7 +25,7 @@
   </node>
 
   <node pkg="brs_experiment" type="real_vehicle_node"
-        name="brs_real_vehicle" output="screen" required="true">
+        name="brs_real_vehicle" output="screen" required="true" clear_params="true">
     <rosparam command="load"
               file="$(find brs_experiment)/config/real_vehicle.yaml"/>
     <rosparam command="load"
