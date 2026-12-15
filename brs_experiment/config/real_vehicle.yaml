@@ -1,8 +1,14 @@
 frame_id: map
 
 map: {x_min: 0.0, x_max: 2.5, y_min: 0.0, y_max: 4.5}
-# 固定终点为后轴中心位姿；对应车身几何中心 (1.2500, 4.3650)。
+# 后轴中心终点，map 坐标系（m、rad）。沿全局 -Y 移动时减小 y。
 goal: {x: 1.2500, y: 4.4385, yaw: -1.5707963267948966}
+
+# 静态矩形中心及航向直接使用 map 坐标（m、rad），不加入 expected_obstacle_ids。
+# 实测后取消下面三行注释，并替换所有占位符。yaw 为长度方向与 +X 轴的夹角。
+# static_obstacles:
+#   - {id: Static101, x: X101, y: Y101, yaw: YAW101, length: 1.00, width: 0.10}
+#   - {id: Static102, x: X102, y: Y102, yaw: YAW102, length: 1.00, width: 0.10}
 
 mocap:
   vrpn_namespace: /vrpn_client_node

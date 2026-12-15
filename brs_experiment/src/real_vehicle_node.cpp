@@ -38,6 +38,7 @@
 #include "execution/real_vehicle_logger.h"
 #include "planning/hybrid_astar/vehicle_parameter.h"
 #include "scene/mocap_scene_provider.h"
+#include "scene/scenario_manager.h"
 #include "visualize/scene_visualizer.h"
 #include "visualize/visualization_palette.h"
 #include "visualize/visualization_plot.h"
@@ -127,6 +128,9 @@ class RealVehicleNode {
     static_scene.frame_id = frame_id_;
     static_scene.bounds = bounds_;
     static_scene.goal = goal_;
+    if (private_.hasParam("static_obstacles") &&
+        !ScenarioManager::LoadObstacles(private_, "static_obstacles", bounds_,
+                                        &static_scene.obstacles)) return false;
     if (!mocap_.Initialize(private_, static_scene)) return false;
     scene_visualizer_.Initialize(private_, frame_id_, vehicle_,
                                  "/real_vehicle/markers");
@@ -209,17 +213,16 @@ class RealVehicleNode {
         !private_.getParam("goal/x", goal_.x) ||
         !private_.getParam("goal/y", goal_.y) ||
         !private_.getParam("goal/yaw", goal_.yaw)) {
-      ROS_ERROR("Missing real-vehicle bounds or fixed goal parameters");
+      ROS_ERROR("Missing real-vehicle bounds or goal parameters");
       return false;
     }
     if (std::abs(bounds_[0]) > 1e-12 ||
         std::abs(bounds_[1] - 2.5) > 1e-12 ||
         std::abs(bounds_[2]) > 1e-12 ||
         std::abs(bounds_[3] - 4.5) > 1e-12 ||
-        std::abs(goal_.x - 1.2500) > 1e-12 ||
-        std::abs(goal_.y - 4.4385) > 1e-12 ||
-        std::abs(goal_.yaw + 1.5707963267948966) > 1e-12) {
-      ROS_ERROR("The real-vehicle field and goal are fixed by the protocol");
+        !std::isfinite(goal_.x) || !std::isfinite(goal_.y) ||
+        !std::isfinite(goal_.yaw)) {
+      ROS_ERROR("Invalid real-vehicle field bounds or non-finite goal");
       return false;
     }
     auto require = [&](const char* name, double* value) {
@@ -239,7 +242,7 @@ class RealVehicleNode {
     private_.param("planning/terminal_reverse_distance", terminal_reverse_,
                    0.20);
     private_.param("planning/time_limit", time_limit_, 10.0);
-    if (!ValidateFixedGoalGeometry()) return false;
+    if (!ValidateGoalGeometry()) return false;
     private_.param("processing/motion_epsilon", motion_epsilon_, 1e-4);
     private_.param("processing/short_segment_threshold", short_threshold_,
                    0.01);
@@ -264,7 +267,7 @@ class RealVehicleNode {
     return true;
   }
 
-  bool ValidateFixedGoalGeometry() const {
+  bool ValidateGoalGeometry() const {
     const auto inside_buffered_bounds = [&](const scene::Pose2d& pose) {
       const auto box = vehicle_.GenerateBox(
           common::math::Pose(pose.x, pose.y, pose.yaw));
@@ -274,7 +277,7 @@ class RealVehicleNode {
              box.max_y() <= bounds_[3] - safety_margin_;
     };
     if (!inside_buffered_bounds(goal_)) {
-      ROS_ERROR("Fixed goal violates the %.3f m workspace safety buffer",
+      ROS_ERROR("Configured goal violates the %.3f m workspace safety buffer",
                 safety_margin_);
       return false;
     }
@@ -286,7 +289,7 @@ class RealVehicleNode {
                 "safety buffer", terminal_reverse_);
       return false;
     }
-    ROS_INFO("Fixed goal and %.3f m terminal reverse entry pass the %.3f m "
+    ROS_INFO("Configured goal and %.3f m terminal reverse entry pass the %.3f m "
              "workspace safety-buffer check", terminal_reverse_,
              safety_margin_);
     return true;
@@ -366,6 +369,14 @@ class RealVehicleNode {
         return false;
       }
       baseline_ = FromStoredScene(stored);
+      const auto& goal = baseline_.goal;
+      if (std::hypot(goal.x - goal_.x, goal.y - goal_.y) > 1e-9 ||
+          std::abs(std::remainder(goal.yaw - goal_.yaw, 2.0 * M_PI)) > 1e-9) {
+        ROS_ERROR("HA goal (%.9f, %.9f, %.9f) differs from BRS (%.9f, %.9f, %.9f). "
+                  "Restore the paired goal or record a new BRS scene.",
+                  goal_.x, goal_.y, goal_.yaw, goal.x, goal.y, goal.yaw);
+        return false;
+      }
     }
     return true;
   }
@@ -521,7 +532,7 @@ class RealVehicleNode {
     message.target = vehicle_id_;
     message.task_id = static_cast<std::uint32_t>(scene_id_);
     message.result_directory = result_directory_;
-    message.obstacle_count = static_cast<int>(last_status_.obstacle_count);
+    message.obstacle_count = static_cast<int>(result.request.at("obstacles").size());
     for (std::size_t i = 0; i < result.trajectory.size(); ++i) {
       const auto& source = result.trajectory[i];
       sandbox_msgs::TrajectoryPoint point;
@@ -927,10 +938,8 @@ class RealVehicleNode {
     scene::SceneSnapshot snapshot;
     scene::MocapSceneProvider::Status status;
     mocap_.Snapshot(&snapshot, &status);
-    snapshot.task_id = scene_id_;
-    snapshot.frame_id = frame_id_;
-    snapshot.bounds = bounds_;
-    snapshot.goal = goal_;
+    if (status.ready && !task_started_ && !snapshot.Validate(vehicle_, &status.message))
+      status.ready = false;
     if (task_started_ && status.ready && status.vehicle_id != vehicle_id_) {
       status.ready = false;
       status.message = "vehicle ID changed";
@@ -977,7 +986,7 @@ class RealVehicleNode {
                         manager_->stationary_remaining(now));
     if (!valid) {
       ROS_WARN_THROTTLE(2.0,
-          "Mocap not ready: %s (fresh obstacles=%zu)",
+          "Scene not ready: %s (fresh mocap obstacles=%zu)",
           status.message.c_str(), status.obstacle_count);
     }
   }
@@ -1065,7 +1074,7 @@ class RealVehicleNode {
   VehicleParameter vehicle_;
   be::TimingParameters timing_;
   std::array<double, 4> bounds_{{0.0, 2.5, 0.0, 4.5}};
-  scene::Pose2d goal_{1.2500, 4.4385, -1.5707963267948966};
+  scene::Pose2d goal_;
   std::string planner_ = "BRS";
   std::string frame_id_ = "map";
   std::string results_root_, scene_directory_, result_directory_;

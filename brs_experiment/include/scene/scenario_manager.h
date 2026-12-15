@@ -14,6 +14,9 @@ class ScenarioManager {
   using Obstacle = scene::SceneObstacle;
 
   bool Load(const ros::NodeHandle& node);
+  static bool LoadObstacles(const ros::NodeHandle& node, const std::string& key,
+                            const std::array<double, 4>& bounds,
+                            std::vector<Obstacle>* obstacles);
   bool SetObstaclePose(const std::string& id, double x, double y, double yaw);
 
   const std::string& frame_id() const { return frame_id_; }

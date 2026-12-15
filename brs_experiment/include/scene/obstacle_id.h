@@ -8,9 +8,9 @@
 
 namespace scene {
 // Preserve the exact label in scene files. Compare numeric suffixes across
-// NOKOV aliases and legacy obstacle_N scenes, including ID zero.
+// NOKOV aliases, StaticN and legacy obstacle_N scenes, including ID zero.
 inline int ObstacleId(const std::string& name) {
-  static const std::regex pattern("(?:obs(?:tacle)?_?)?([0-9]+)",
+  static const std::regex pattern("(?:(?:obs(?:tacle)?|static)_?)?([0-9]+)",
                                   std::regex::icase);
   std::smatch match;
   if (!std::regex_match(name, match, pattern)) return -1;

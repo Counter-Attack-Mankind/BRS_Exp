@@ -125,7 +125,6 @@ std::vector<common::math::Vec2d> ConvexHull(
 bool MocapSceneProvider::Initialize(ros::NodeHandle& node,
                                     const SceneSnapshot& static_scene) {
   static_scene_ = static_scene;
-  static_scene_.obstacles.clear();
   node.param("mocap/vrpn_namespace", vrpn_namespace_, vrpn_namespace_);
   node.param("mocap/position_scale", position_scale_, position_scale_);
   node.param("mocap/map_rotation", rotation_, rotation_);
@@ -205,6 +204,15 @@ bool MocapSceneProvider::Initialize(ros::NodeHandle& node,
       return false;
     }
     geometry_[id] = g;
+  }
+  std::set<int> static_ids;
+  for (const auto& obstacle : static_scene_.obstacles) {
+    const int id = ObstacleId(obstacle.id);
+    if (id < 0 || expected_.count(id) || !static_ids.insert(id).second) {
+      ROS_ERROR("Invalid, duplicate or mocap-conflicting static ID '%s' (use StaticN)",
+                obstacle.id.c_str());
+      return false;
+    }
   }
   discovery_timer_ = node.createTimer(ros::Duration(0.5),
       &MocapSceneProvider::DiscoverTopics, this);
@@ -534,9 +542,8 @@ bool MocapSceneProvider::Snapshot(SceneSnapshot* snapshot,
   if (vehicle != vehicles_.end() && vehicle->second.seen)
     snapshot->start = TransformVehicle(current.vehicle_id,
                                        vehicle->second.pose, now);
-  snapshot->obstacles.clear();
   for (const auto& obstacle : obstacles_) {
-    if (!obstacle.second.has_geometry ||
+    if (!expected_.count(obstacle.first) || !obstacle.second.has_geometry ||
         (now - obstacle.second.last_geometry_time).toSec() > data_timeout_) continue;
     snapshot->obstacles.push_back(obstacle.second.last_geometry);
   }

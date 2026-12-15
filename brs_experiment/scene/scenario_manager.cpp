@@ -42,29 +42,34 @@ bool ScenarioManager::Load(const ros::NodeHandle& node) {
       !node.getParam("goal/yaw", goal_.yaw) ||
       !std::isfinite(goal_.x) || !std::isfinite(goal_.y) ||
       !std::isfinite(goal_.yaw)) {
-    ROS_ERROR("Invalid or missing fixed goal in env.yaml");
+    ROS_ERROR("Invalid or missing goal in env.yaml");
     return false;
   }
-  constexpr double kGoalX = 1.2500;
-  constexpr double kGoalY = 4.4385;
-  constexpr double kGoalYaw = -1.5707963267948966;
   if (std::abs(bounds_[0]) > 1e-12 || std::abs(bounds_[1] - 2.5) > 1e-12 ||
       std::abs(bounds_[2]) > 1e-12 || std::abs(bounds_[3] - 4.5) > 1e-12 ||
-      std::abs(goal_.x - kGoalX) > 1e-12 ||
-      std::abs(goal_.y - kGoalY) > 1e-12 ||
-      std::abs(goal_.yaw - kGoalYaw) > 1e-12) {
-    ROS_ERROR("Environment bounds and goal are fixed by the experiment protocol");
+      goal_.x < bounds_[0] || goal_.x > bounds_[1] ||
+      goal_.y < bounds_[2] || goal_.y > bounds_[3]) {
+    ROS_ERROR("Invalid experiment bounds or goal outside the map");
     return false;
   }
+  if (!LoadObstacles(node, "obstacles", bounds_, &obstacles_)) return false;
+  boundary_ = {{bounds_[0], bounds_[2]}, {bounds_[1], bounds_[2]},
+               {bounds_[1], bounds_[3]}, {bounds_[0], bounds_[3]}};
+  return true;
+}
 
+bool ScenarioManager::LoadObstacles(const ros::NodeHandle& node,
+                                    const std::string& key,
+                                    const std::array<double, 4>& bounds,
+                                    std::vector<Obstacle>* obstacles) {
   XmlRpc::XmlRpcValue values;
-  if (!node.getParam("obstacles", values) ||
+  if (!node.getParam(key, values) ||
       values.getType() != XmlRpc::XmlRpcValue::TypeArray) {
-    ROS_ERROR("Parameter 'obstacles' must be an array");
+    ROS_ERROR("Parameter %s must be an array", key.c_str());
     return false;
   }
 
-  obstacles_.clear();
+  obstacles->clear();
   std::unordered_set<std::string> obstacle_ids;
   for (int i = 0; i < values.size(); ++i) {
     const auto& value = values[i];
@@ -78,7 +83,7 @@ bool ScenarioManager::Load(const ros::NodeHandle& node) {
         !ReadNumber(value, "y", &obstacle.y) ||
         !ReadNumber(value, "yaw", &obstacle.yaw) ||
         obstacle.length <= 0.0 || obstacle.width <= 0.0) {
-      ROS_ERROR("Invalid obstacle entry at index %d", i);
+      ROS_ERROR("Invalid rectangle in %s at index %d", key.c_str(), i);
       return false;
     }
     obstacle.id = static_cast<std::string>(value["id"]);
@@ -87,16 +92,13 @@ bool ScenarioManager::Load(const ros::NodeHandle& node) {
       return false;
     }
     const auto polygon = obstacle.polygon();
-    if (polygon.min_x() < bounds_[0] || polygon.max_x() > bounds_[1] ||
-        polygon.min_y() < bounds_[2] || polygon.max_y() > bounds_[3]) {
+    if (polygon.min_x() < bounds[0] || polygon.max_x() > bounds[1] ||
+        polygon.min_y() < bounds[2] || polygon.max_y() > bounds[3]) {
       ROS_ERROR("Obstacle '%s' lies outside the map", obstacle.id.c_str());
       return false;
     }
-    obstacles_.push_back(obstacle);
+    obstacles->push_back(obstacle);
   }
-
-  boundary_ = {{bounds_[0], bounds_[2]}, {bounds_[1], bounds_[2]},
-               {bounds_[1], bounds_[3]}, {bounds_[0], bounds_[3]}};
   return true;
 }
 

@@ -13,7 +13,7 @@ bool ReadPose(const YAML::Node& node, Pose2d* pose) {
   pose->x = node["x"].as<double>();
   pose->y = node["y"].as<double>();
   pose->yaw = node["yaw"].as<double>();
-  return true;
+  return std::isfinite(pose->x) && std::isfinite(pose->y) && std::isfinite(pose->yaw);
 }
 YAML::Node WritePose(const Pose2d& pose) {
   YAML::Node n;
@@ -54,15 +54,15 @@ bool LoadScene(const std::string& file, Scene* scene, std::string* error) {
       }
     }
     scene::CheckObstacleIds(value.obstacles);
-    constexpr double kGoalYaw = -1.5707963267948966;
+    for (double bound : value.bounds)
+      if (!std::isfinite(bound)) throw std::runtime_error("Invalid map bounds");
     if (std::abs(value.bounds[0]) > 1e-12 ||
         std::abs(value.bounds[1] - 2.5) > 1e-12 ||
         std::abs(value.bounds[2]) > 1e-12 ||
         std::abs(value.bounds[3] - 4.5) > 1e-12 ||
-        std::abs(value.goal.x - 1.2500) > 1e-12 ||
-        std::abs(value.goal.y - 4.4385) > 1e-12 ||
-        std::abs(value.goal.yaw - kGoalYaw) > 1e-12)
-      throw std::runtime_error("scene does not use the fixed bounds and goal");
+        value.goal.x < value.bounds[0] || value.goal.x > value.bounds[1] ||
+        value.goal.y < value.bounds[2] || value.goal.y > value.bounds[3])
+      throw std::runtime_error("Invalid experiment bounds or goal outside the map");
     *scene = std::move(value);
     return true;
   } catch (const std::exception& e) {

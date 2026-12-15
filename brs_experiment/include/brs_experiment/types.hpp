@@ -17,7 +17,7 @@ struct Scene {
   std::string frame_id = "map";
   std::array<double, 4> bounds{{0.0, 2.5, 0.0, 4.5}};  // xmin,xmax,ymin,ymax
   Pose2d start{0.50, 1.25, 0.0};
-  Pose2d goal{1.2500, 4.4385, -1.5707963267948966};
+  Pose2d goal;
   std::vector<Obstacle> obstacles;
 };
 
