@@ -6,9 +6,9 @@ goal: {x: 1.2500, y: 4.4385, yaw: -1.5707963267948966}
 
 # 静态矩形中心及航向直接使用 map 坐标（m、rad），不加入 expected_obstacle_ids。
 # 实测后取消下面三行注释，并替换所有占位符。yaw 为长度方向与 +X 轴的夹角。
-# static_obstacles:
-#   - {id: Static101, x: X101, y: Y101, yaw: YAW101, length: 1.00, width: 0.10}
-#   - {id: Static102, x: X102, y: Y102, yaw: YAW102, length: 1.00, width: 0.10}
+static_obstacles:
+  - {id: Static101, x: 1.10, y: 3.75, yaw: 1.5707963267948966, length: 1.00, width: 0.10}
+  - {id: Static102, x: 1.60, y: 3.75, yaw: 1.5707963267948966, length: 1.00, width: 0.10}
 
 mocap:
   vrpn_namespace: /vrpn_client_node
